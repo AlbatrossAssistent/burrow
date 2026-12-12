@@ -8168,8 +8168,9 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyAppea
 
 // ---------- updates: what's new after an update, and a newer version published while the app is open ----------
 // APP_VERSION goes up with every published change, and WHATS_NEW says what changed (newest first, a few lines each).
-const APP_VERSION = "2026-12-12.1";
+const APP_VERSION = "2026-12-12.2";
 const WHATS_NEW = [
+  ["2026-12-12.2", ["The app's self-check after an update no longer reports the remote keyboard as broken when the window is in the background."]],
   ["2026-12-12.1", ["Moonbase Remote, the separate Android app, is gone: the remote desktop stays in Moonbase's sidebar (Remote), on your phone too"]],
   ["2026-12-11.8", ["New icons everywhere in the app, from Lucide, an open-source icon set: the sidebar, Home, Settings, the chat box and the menus. On the welcome page the moon now turns the way you drag it, the base is redesigned (a hub with lit corridors out to six domes, a ring road and a landing pad with a blinking beacon), and the computer and phone are a scroll animation: the chat writes itself as you scroll, then the phone slides in and its picture comes into focus."]],
   ["2026-12-11.7", ["The Jarvis logo is back: the round face with its two eyes, without the craters. On the welcome page you can now turn the moon yourself (drag it, or swipe sideways on a phone), it leans towards your pointer, a little label follows the base as it turns, and the craters cast real shadows near the day/night line. The page's icons now come from Lucide, an open-source icon set."]],

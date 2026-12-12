@@ -243,6 +243,9 @@ window.albatrossSelfTest = async function (w) {
       w.setView("remote");
       const stage = d.querySelector("#rdStage"), field = d.querySelector("#rdType");
       stage.focus();
+      // the screen hands focus to the keyboard field from its focus event, which a window that is hidden or in the background
+      // (the Windows app checks itself that way after an update) doesn't fire: run that handler directly then
+      if (d.activeElement !== field) stage.dispatchEvent(new w.FocusEvent("focus"));
       if (d.activeElement !== field) throw new Error("Keyboard field did not take focus");
       const key = (type, key, code, mods = {}) => field.dispatchEvent(new w.KeyboardEvent(type, { key, code, bubbles: true, cancelable: true, ...mods }));
       const input = (value, composing = false) => {
