@@ -118,6 +118,28 @@
   @media (prefers-reduced-motion: reduce) {
     .stop { animation: none; } .sw i, .sw i::after, section > h2::after { transition: none; }
   }
+  .legend i.f2 { width: 16px; height: 0; border-top: 2px dashed #0A84FF; }
+  #full { position: fixed; inset: 0; z-index: 50; background: var(--bg); display: flex; flex-direction: column; padding: 10px 0 8px; }
+  .fs-head { display: flex; gap: 8px; align-items: center; padding: 0 10px 8px; }
+  .fs-head .seg { flex: 1; }
+  .fs-body { flex: 1; display: flex; min-height: 0; }
+  .fs-y { width: 40px; flex: none; } .fs-y text { font-size: 11px; fill: var(--muted); }
+  .fs-scroll { flex: 1; overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; }
+  .fs-scroll svg { width: auto; height: auto; }
+  .fs-foot { padding: 0 14px; }
+  #sheet { position: fixed; inset: 0; z-index: 60; }
+  .sh-back { position: absolute; inset: 0; background: rgba(0,0,0,.5); }
+  .sh { position: absolute; left: 0; right: 0; bottom: 0; max-height: 80vh; overflow: auto; background: var(--bg); border-top: 1px solid var(--line); border-radius: 18px 18px 0 0; padding: 16px 20px 28px; }
+  .sh-t { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 18px; }
+  .sh-r { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 15px; }
+  .sh-r span:first-child { color: var(--muted); } .sh-r.small { font-size: 12px; padding: 4px 0; }
+  .lk-prev { border-radius: 18px; padding: 14px; text-align: center; display: flex; flex-direction: column; gap: 4px; min-height: 150px; justify-content: center; }
+  .lk-stop { border-radius: 30px; padding: 8px; font-weight: 600; margin-top: 6px; }
+  .lk-sn { border: 1.5px solid; border-radius: 20px; padding: 2px 8px; font-size: 11px; }
+  .lk-t { width: 13em !important; text-align: left !important; padding: 4px 8px !important; }
+  .lk-c { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } .lk-c input[type=color] { width: 36px; height: 28px; border: 0; padding: 0; background: none; }
+  .sw8 { display: inline-flex; gap: 3px; flex-wrap: wrap; } .sw8 i { width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--line); display: inline-block; }
+  .lk-bs { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 14px; }
 </style>
 <link rel="stylesheet" href="tap.css">
 <script src="tap.js"></script>
@@ -191,51 +213,263 @@ function basalBlock() {
     + list.map((c) => `<div class="fc" style="margin-top:4px"><b>${hhmm(c.start)}–${hhmm(c.end)}</b> ${esc(basalText(c))}</div>`).join("")
     + `<div class="fc" style="font-size:12px">CamAPS does not say why. The glucose is only what it was at the time.</div>`;
 }
+// ---------- the graph: pins (what was typed and given), CamAPS's changes to the insulin, the forecast ----------
+let PINS = [];
+const kindName = (k) => ({ meal: "Meal", correction: "Correction", hypoTreatment: "Sugar for a low", slowMeal: "Slow carbs" }[k] || k);
+const sgn = (x) => (x > 0 ? "+" : x < 0 ? "−" : "") + u2(x);
+// everything worth a pin between t0 and t1: entries typed in CamAPS (with all their numbers), the graph's markers and the
+// notification doses that no entry already covers
+function pinsFor(t0, t1) {
+  const out = [];
+  const sess = (S.camapsScreen?.entries?.sessions || []).filter((s) => s.units != null || s.carbs != null);
+  for (const s of sess) {
+    const t = s.deliveredAt || s.end; if (t < t0 || t > t1) continue;
+    out.push({ t, kind: s.kind, text: [s.carbs != null ? s.carbs + " g" : "", s.units != null ? s.units + " U" : ""].filter(Boolean).join(" · "),
+      col: s.kind === "hypoTreatment" ? "#30D158" : "#FF9F0A", hollow: !s.confirmed, s });
+  }
+  for (const e of (S.camapsScreen?.wide?.events || [])) {
+    if (e.at < t0 || e.at > t1) continue;
+    if (out.some((p) => p.s && Math.abs(p.t - e.at) < 10 * 60000 && (e.units == null || Math.abs((p.s.units ?? -9) - e.units) < 0.11))) continue;
+    out.push({ t: e.at, kind: e.kind, text: [evName[e.kind] || e.kind, e.grams != null ? e.grams + " g" : "", e.units != null ? e.units + " U" : ""].filter(Boolean).join(" ") + (e.kind === "slowMeal" && e.ongoing ? "…" : ""),
+      col: e.kind === "hypoTreatment" ? "#30D158" : "#FF9F0A", e });
+  }
+  for (const [t, u] of (S.insulin || [])) {
+    if (t < t0 || t > t1 || out.some((p) => Math.abs(p.t - t) < 6 * 60000)) continue;
+    out.push({ t, text: u + " U", col: "#FF9F0A", n: { t, u } });
+  }
+  return out.sort((a, b) => a.t - b.t);
+}
+// one drawing for both graphs. o: { t0, t1, W, H, pts, r, ticks (ms between time labels), yAxis, big }
+function plot(o) {
+  const { t0, t1, W, H, pts, r } = o, now = S.now;
+  const pins = pinsFor(t0, Math.min(t1, now + 60000));
+  const changes = (S.camapsScreen?.wide?.basal?.changes || []).filter((c) => c.end > t0 && c.start < t1);
+  const fc = S.forecast && S.forecast.points?.length && o.forecast !== false ? S.forecast : null;
+  const fpts = fc ? [[fc.from, fc.start, 0], ...fc.points].filter((p) => p[0] <= t1) : [];
+  const padL = o.yAxis ? 30 : 0, padR = 6, padB = 22, lane = changes.length ? 16 : 0;
+  // pin labels in rows so they don't overlap
+  const x = (t) => padL + ((t - t0) / (t1 - t0)) * (W - padL - padR);
+  const edges = [-1e9, -1e9, -1e9]; const rowOf = [];
+  pins.forEach((m, i) => { const X = x(m.t), w = m.text.length * 6.2 + 6, lx = o.yAxis ? Math.max(padL + w / 2, Math.min(W - w / 2 - 2, X)) : X;
+    let row = edges.findIndex((e) => lx - w / 2 > e); if (row < 0) row = 2; edges[row] = lx + w / 2; rowOf[i] = [row, lx]; });
+  const rows = pins.length ? Math.max(...rowOf.map((q) => q[0])) + 1 : 0;
+  const padT = rows ? 14 + rows * 13 + 8 : 10, base = H - padB - lane;
+  const vals = [...pts.map((p) => p[1]), ...fpts.map((p) => p[1]), r.under, r.high];
+  const lo = Math.max(30, Math.min(...vals) - 15), hi = Math.min(420, Math.max(...vals) + 15);
+  const y = (v) => padT + (1 - (Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo)) * (base - padT - 4);
+  // the line, broken where readings are missing for more than 20 minutes
+  let d = "", prev = null;
+  for (const [t, v] of pts) { d += (prev && t - prev < 20 * 60000 ? "L" : "M") + x(t).toFixed(1) + " " + y(v).toFixed(1); prev = t; }
+  const grid = [[r.under, "low"], [r.high, "high"]].map(([v, n]) => `<line x1="${padL}" x2="${W - padR}" y1="${y(v)}" y2="${y(v)}" stroke="currentColor" stroke-opacity=".18" stroke-dasharray="3 4"/>${o.yAxis ? `<text x="${padL - 6}" y="${y(v) + 4}" text-anchor="end">${fmt(v)}</text>` : ""}<text x="${o.yAxis ? W - padR : x(Math.min(t1, now)) - 4}" y="${y(v) - 3}" text-anchor="end" opacity=".7">${n}</text>`).join("");
+  // time labels, and a line at each midnight with the day
+  let ticks = "";
+  const step = o.ticks || 3600e3, first = o.relative ? now - Math.floor((now - t0) / step) * step : Math.ceil(t0 / step) * step;
+  for (let t = first; t <= t1; t += step) {
+    const dt = new Date(t), mid = dt.getHours() === 0 && dt.getMinutes() === 0;
+    const label = o.relative ? (t <= now ? "-" + Math.round((now - t) / 3600e3) + " h" : "+" + Math.round((t - now) / 3600e3) + " h") : hhmm(t);
+    if (o.relative && Math.abs(t - now) < step / 2) continue;
+    ticks += `<text x="${x(t)}" y="${H - 4}" text-anchor="middle">${label}</text>`;
+    if (mid && o.big) ticks += `<line x1="${x(t)}" x2="${x(t)}" y1="${padT}" y2="${base}" stroke="currentColor" stroke-opacity=".25"/><text x="${x(t) + 4}" y="${padT + 10}" style="font-weight:600">${dt.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}</text>`;
+  }
+  if (o.relative) ticks += `<text x="${x(now)}" y="${H - 4}" text-anchor="middle" style="fill:var(--fg)">now</text>`;
+  // the future (forecast): a soft background, a dashed line and its band
+  let future = "";
+  if (t1 > now) future += `<rect x="${x(now)}" y="${padT - 6}" width="${Math.max(0, x(t1) - x(now))}" height="${base - padT + 6}" fill="currentColor" fill-opacity=".04"/><line x1="${x(now)}" x2="${x(now)}" y1="${padT - 6}" y2="${base}" stroke="currentColor" stroke-opacity=".3" stroke-dasharray="2 3"/>`;
+  if (fpts.length > 1) {
+    const up = fpts.map((p) => x(p[0]).toFixed(1) + " " + y(p[1] + p[2]).toFixed(1)), dn = fpts.slice().reverse().map((p) => x(p[0]).toFixed(1) + " " + y(p[1] - p[2]).toFixed(1));
+    future += `<path d="M${up.join(" L")} L${dn.join(" L")} Z" fill="#0A84FF" fill-opacity=".14"/><path d="M${fpts.map((p) => x(p[0]).toFixed(1) + " " + y(p[1]).toFixed(1)).join(" L")}" fill="none" stroke="#0A84FF" stroke-width="2" stroke-dasharray="5 4"/>`;
+    const lastF = fpts[fpts.length - 1];
+    future += `<text x="${Math.min(W - 14, x(lastF[0]))}" y="${y(lastF[1]) - 6}" text-anchor="end" style="fill:#0A84FF;font-size:10px">${fmt(Math.round(lastF[1]))}?</text>`;
+  }
+  const marks = pins.map((m, i) => {
+    const X = x(m.t), [row, lx] = rowOf[i], ty = 12 + row * 13;
+    return `<g data-pin="${PINS.length + i}" style="cursor:pointer"><line x1="${X.toFixed(1)}" x2="${X.toFixed(1)}" y1="${ty + 3}" y2="${base}" stroke="${m.col}" stroke-opacity=".35"/>`
+      + `<circle cx="${X.toFixed(1)}" cy="${padT - 5}" r="5" fill="${m.hollow ? "none" : m.col}" stroke="${m.col}" stroke-width="2"/>`
+      + `<rect x="${(lx - m.text.length * 3.1 - 3).toFixed(1)}" y="${ty - 10}" width="${(m.text.length * 6.2 + 6).toFixed(1)}" height="14" fill="transparent"/>`
+      + `<text x="${lx.toFixed(1)}" y="${ty}" text-anchor="middle" style="fill:var(--fg)">${esc(m.text)}</text></g>`;
+  }).join("");
+  PINS = PINS.concat(pins);
+  const bands = changes.map((c) => {
+    const a = x(Math.max(t0, c.start)), b = x(Math.min(t1, c.end)), w = Math.max(2, b - a), col = c.kind === "more" ? "#FF9F0A" : "#0A84FF";
+    const label = c.kind === "off" ? "off" : (c.kind === "more" ? "+" : "−") + u2(c.extra);
+    return `<g data-change="${c.start}" style="cursor:pointer"><rect x="${a.toFixed(1)}" y="${base + 3}" width="${w.toFixed(1)}" height="${lane - 5}" rx="3" fill="${col}" fill-opacity="${c.planned ? ".4" : ".85"}"/>`
+      + (w >= label.length * 6 + 4 ? `<text x="${(a + w / 2).toFixed(1)}" y="${base + lane - 4}" text-anchor="middle" style="fill:#000;font-size:10px">${label}</text>` : "") + "</g>";
+  }).join("");
+  const vis = pts.filter((p) => p[0] >= t0 && p[0] <= t1);
+  let peaks = "";
+  if (vis.length > 1) {
+    const hiP = vis.reduce((m, q) => (q[1] > m[1] ? q : m)), loP = vis.reduce((m, q) => (q[1] < m[1] ? q : m));
+    const tag = (q, upw) => `<text x="${Math.max(padL + 12, Math.min(W - 14, x(q[0]))).toFixed(1)}" y="${(y(q[1]) + (upw ? -7 : 14)).toFixed(1)}" text-anchor="middle" style="fill:var(--fg);font-size:10px">${fmt(q[1])}</text>`;
+    if (hiP[1] - loP[1] >= 25 && !o.big) peaks = tag(hiP, true) + tag(loP, false);
+  }
+  const last = pts[pts.length - 1];
+  const dots = o.big ? pts.filter((p) => p[0] >= t0).map((p) => `<circle cx="${x(p[0]).toFixed(1)}" cy="${y(p[1]).toFixed(1)}" r="1.6" fill="currentColor"/>`).join("") : "";
+  return { svg: `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">${future}${grid}${ticks}${bands}${marks}
+    <path d="${d}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>${dots}${peaks}
+    ${last && last[0] >= t0 ? `<circle cx="${x(last[0])}" cy="${y(last[1])}" r="4" fill="currentColor"/>` : ""}</svg>`, y, lo, hi, padT, base };
+}
 function chart(rs, r) {
   const pts = rs.filter(([t]) => S.now - t < 3 * 3600e3); if (pts.length < 2) return "";
-  const t0 = S.now - 3 * 3600e3, t1 = S.now, last = rs[rs.length - 1];
-  const wide = S.camapsScreen?.wide;
-  const events = (wide?.events || []).filter((e) => e.at >= t0 && e.at <= t1);
-  const changes = (wide?.basal?.changes || []).filter((c) => c.end > t0 && c.start < t1);
-  // doses from notifications that CamAPS's own graph already shows are not drawn twice
-  const doses = (S.insulin || []).filter(([t]) => t >= t0 && t <= t1 && !events.some((e) => e.units != null && Math.abs(e.at - t) < 4 * 60000));
-  const W = Math.max(280, document.body.clientWidth - 44), Hh = 280, padL = 30, padR = 6, padB = 22, padT = events.length || doses.length ? 44 : 10;
-  const lane = changes.length ? 16 : 0, base = Hh - padB - lane;
-  const vals = [...pts.map((p) => p[1]), r.under, r.high];
-  const lo = Math.max(30, Math.min(...vals) - 15), hi = Math.min(420, Math.max(...vals) + 15);
-  const x = (t) => padL + ((Math.min(t1, Math.max(t0, t)) - t0) / (t1 - t0)) * (W - padL - padR), y = (v) => padT + (1 - (Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo)) * (base - padT - 4);
-  const path = (a) => a.map(([t, v], i) => (i ? "L" : "M") + x(t).toFixed(1) + " " + y(v).toFixed(1)).join(" ");
-  const grid = [[r.under, "low"], [r.high, "high"]].map(([v, n]) => `<line x1="${padL}" x2="${W - padR}" y1="${y(v)}" y2="${y(v)}" stroke="currentColor" stroke-opacity=".18" stroke-dasharray="3 4"/><text x="${padL - 6}" y="${y(v) + 4}" text-anchor="end">${fmt(v)}</text><text x="${W - padR}" y="${y(v) - 3}" text-anchor="end" opacity=".7">${n}</text>`).join("");
-  const hours = [3, 2, 1].map((h) => { const t = S.now - h * 3600e3; return `<text x="${x(t)}" y="${Hh - 4}" text-anchor="${h === 3 ? "start" : "middle"}">-${h} h</text>`; }).join("")
-    + `<text x="${W - padR}" y="${Hh - 4}" text-anchor="end">now</text>`;
-  // labels over the line: what was given (CamAPS's own graph), staggered in two rows so they don't overlap
-  const tags = [...events.map((e) => ({ t: e.at, text: [evName[e.kind] || e.kind, e.grams != null ? e.grams + " g" : "", e.units != null ? e.units + " U" : ""].filter(Boolean).join(" ") + (e.kind === "slowMeal" && e.ongoing ? "…" : ""), col: e.kind === "hypoTreatment" ? "#30D158" : "#FF9F0A" })),
-    ...doses.map(([t, u]) => ({ t, text: u + " U", col: "#FF9F0A" }))].sort((a, b) => a.t - b.t);
-  let edge = [-1e9, -1e9];
-  const marks = tags.map((m) => {
-    const X = x(m.t), w = m.text.length * 6.2 + 4, lx = Math.max(padL + w / 2, Math.min(W - w / 2 - 2, X));
-    const row = lx - w / 2 > edge[0] ? 0 : lx - w / 2 > edge[1] ? 1 : 0; edge[row] = lx + w / 2;
-    const ty = 12 + row * 13;
-    return `<line x1="${X.toFixed(1)}" x2="${X.toFixed(1)}" y1="${ty + 3}" y2="${base}" stroke="${m.col}" stroke-opacity=".35"/><path d="M${X.toFixed(1)} ${padT - 1} l4 -7 h-8 z" fill="${m.col}"/><text x="${lx.toFixed(1)}" y="${ty}" text-anchor="middle" style="fill:var(--fg)">${esc(m.text)}</text>`;
-  }).join("");
-  // the lane under the line: insulin added (orange), taken away or stopped (blue)
-  const bands = changes.map((c) => {
-    const a = x(c.start), b = x(c.end), w = Math.max(2, b - a), col = c.kind === "more" ? "#FF9F0A" : "#0A84FF";
-    const label = c.kind === "off" ? "off" : (c.kind === "more" ? "+" : "−") + u2(c.extra);
-    return `<rect x="${a.toFixed(1)}" y="${base + 3}" width="${w.toFixed(1)}" height="${lane - 5}" rx="3" fill="${col}" fill-opacity=".85"><title>${esc(basalText(c))}</title></rect>`
-      + (w >= label.length * 6 + 4 ? `<text x="${(a + w / 2).toFixed(1)}" y="${base + lane - 4}" text-anchor="middle" style="fill:#000;font-size:10px">${label}</text>` : "");
-  }).join("");
-  // highest and lowest value on the line, and the newest one
-  const hiP = pts.reduce((m, q) => (q[1] > m[1] ? q : m)), loP = pts.reduce((m, q) => (q[1] < m[1] ? q : m));
-  const tag = (q, up) => `<text x="${Math.max(padL + 12, Math.min(W - 14, x(q[0]))).toFixed(1)}" y="${(y(q[1]) + (up ? -7 : 14)).toFixed(1)}" text-anchor="middle" style="fill:var(--fg);font-size:10px">${fmt(q[1])}</text>`;
-  const peaks = (hiP[1] - loP[1] >= 25 ? tag(hiP, true) + tag(loP, false) : "");
-  const svg = `<svg viewBox="0 0 ${W} ${Hh}" width="${W}" height="${Hh}">${grid}${hours}${bands}${marks}
-    <path d="${path(pts)}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>${peaks}
-    <circle cx="${x(last[0])}" cy="${y(last[1])}" r="4" fill="currentColor"/></svg>`;
+  PINS = [];
+  const fc = S.forecast;
+  const W = Math.max(280, document.body.clientWidth - 44);
+  const t1 = S.now + (fc ? 60 * 60000 : 0);
+  const { svg } = plot({ t0: S.now - 3 * 3600e3, t1, W, H: 280, pts, r, yAxis: true, relative: true });
   const iob = onBoard(S.insulin || [], S.now);
-  const ins = iob >= 0.1 ? `<div class="fc">Active insulin estimated from notifications: <b>${iob.toFixed(1)} U</b></div>` : "";
-  const key = [(events.length || doses.length) ? '<span><i class="u"></i>Given</span>' : "", changes.some((c) => c.kind === "more") ? '<span><i class="m"></i>CamAPS added insulin</span>' : "", changes.some((c) => c.kind !== "more") ? '<span><i class="l"></i>CamAPS took insulin away</span>' : ""].join("");
-  return `<div class="chart">${svg}</div>${ins}${key ? `<div class="legend">${key}</div>` : ""}${basalBlock()}`;
+  const ins = fc ? "" : iob >= 0.1 ? `<div class="fc">Active insulin estimated from notifications: <b>${iob.toFixed(1)} U</b></div>` : "";
+  const key = ['<span><i class="u"></i>Given (tap a pin)</span>', (S.camapsScreen?.wide?.basal?.changes || []).length ? '<span><i class="m"></i>CamAPS added</span><span><i class="l"></i>took away</span>' : "", fc ? '<span><i class="f2"></i>Forecast</span>' : ""].join("");
+  return `<div class="chart" id="smallChart">${svg}</div>${forecastLine()}${ins}<div class="legend">${key}<span><button class="btn" id="fullOpen" style="padding:4px 12px">⤢ Full screen</button></span></div>${basalBlock()}`;
+}
+function forecastLine() {
+  const f = S.forecast; if (!f) return "";
+  const v = (x) => (x == null ? "–" : fmt(x));
+  const warn = f.lowAt ? ` · <b style="color:var(--red)">under ${fmt(S.rules?.under || 70)} around ${hhmm(f.lowAt)}</b>` : f.highAt ? ` · <b style="color:var(--amber)">over ${fmt(S.rules?.high || 250)} around ${hhmm(f.highAt)}</b>` : "";
+  return `<div class="fc">Forecast: <b>${v(f.in30)}</b> in 30 min · <b>${v(f.in60)}</b> in 1 h · <b>${v(f.in120)}</b> in 2 h${warn}</div>`
+    + `<div class="fc" style="font-size:12px;margin-top:2px">Insulin working ${u2(f.iob)} U · carbs left ${f.cob} g${f.mae60 != null ? ` · usually off by ±${fmt(f.mae60)} after 1 h` : ""}</div>`;
+}
+// ---------- full screen: scroll back up to 14 days, and 3 hours ahead ----------
+let FS = null;
+function openFull() {
+  FS = { span: 6, from: S.now - 48 * 3600e3 };
+  let el = $("#full"); if (!el) { el = document.createElement("div"); el.id = "full"; document.body.appendChild(el); }
+  document.documentElement.style.overflow = "hidden";
+  drawFull(true);
+}
+function closeFull() { FS = null; $("#full")?.remove(); document.documentElement.style.overflow = ""; }
+function drawFull(toNow, keepFrom) {
+  const el = $("#full"); if (!el || !FS) return;
+  let hist = []; try { hist = JSON.parse(G.history(FS.from, S.now + 60000)); } catch {}
+  if (!hist.length) hist = S.readings || [];
+  const r = { under: S.rules?.under || 70, high: S.rules?.high || 250 };
+  const vw = innerWidth, H = Math.max(260, innerHeight - 120);
+  const t1 = S.now + (S.forecast ? 3 * 3600e3 : 30 * 60000), pxh = (vw - 46) / FS.span;
+  const W = Math.round((t1 - FS.from) / 3600e3 * pxh);
+  PINS = [];
+  const p = plot({ t0: FS.from, t1, W, H, pts: hist, r, ticks: FS.span <= 6 ? 3600e3 : FS.span <= 12 ? 2 * 3600e3 : 4 * 3600e3, big: true });
+  const yl = [r.under, r.high, 100, 150, 200, 300].filter((v) => v > p.lo && v < p.hi);
+  const old = el.querySelector(".fs-scroll"), oldLeft = old ? old.scrollLeft : 0, oldW = old ? old.scrollWidth : 0;
+  el.innerHTML = `<div class="fs-head"><button class="btn" id="fullClose">✕</button>${seg("fsSpan", String(FS.span), [["3", "3 h"], ["6", "6 h"], ["12", "12 h"], ["24", "24 h"]])}<button class="btn" id="fullNow">Now</button></div>
+    <div class="fs-body"><div class="fs-y"><svg width="40" height="${H}">${yl.map((v) => `<text x="34" y="${p.y(v) + 4}" text-anchor="end">${fmt(v)}</text>`).join("")}</svg></div>
+    <div class="fs-scroll"><div class="chart" style="margin:0">${p.svg}</div></div></div>
+    <div class="fs-foot">${forecastLine()}<div class="fc" style="font-size:12px">Swipe to go back in time (up to 14 days). Tap a pin for everything that was typed.</div></div>`;
+  const sc = el.querySelector(".fs-scroll");
+  sc.scrollLeft = toNow ? W - (vw - 46) * 0.7 : keepFrom ? oldLeft + (sc.scrollWidth - oldW) : oldLeft;
+  sc.onscroll = () => { if (sc.scrollLeft < 40 && FS.from > S.now - 14 * 86400e3) { FS.from -= 24 * 3600e3; drawFull(false, true); } };
+  $("#fullClose").onclick = closeFull;
+  $("#fullNow").onclick = () => drawFull(true);
+  $("#fsSpan").onclick = (ev) => { const b = ev.target.closest("button"); if (!b) return; const c = sc.scrollLeft + sc.clientWidth / 2, frac = c / sc.scrollWidth; FS.span = +b.dataset.v; drawFull(false); const s2 = el.querySelector(".fs-scroll"); s2.scrollLeft = frac * s2.scrollWidth - s2.clientWidth / 2; };
+  bindPins(el);
+}
+// ---------- a pin's details ----------
+function bindPins(root) {
+  root.querySelectorAll("[data-pin]").forEach((g) => (g.onclick = (e) => { e.stopPropagation(); showPin(PINS[+g.dataset.pin]); }));
+  root.querySelectorAll("[data-change]").forEach((g) => (g.onclick = (e) => { e.stopPropagation(); const c = (S.camapsScreen?.wide?.basal?.changes || []).find((x) => String(x.start) === g.dataset.change); if (c) showSheet(hhmm(c.start) + "–" + hhmm(c.end), [[c.kind === "more" ? "CamAPS added" : c.kind === "less" ? "CamAPS took away" : "CamAPS stopped the insulin", sgn(c.extra) + " U"], ["Rate given", c.rate + " U/h"], ["Usual rate", c.usual + " U/h"], ["Glucose at the start", c.glucoseStart != null ? fmt(c.glucoseStart) + " " + unit() + (c.trend > 0 ? ", rising" : c.trend < 0 ? ", falling" : ", steady") : "–"], ["Glucose at the end", c.glucoseEnd != null ? fmt(c.glucoseEnd) + " " + unit() : "–"]], "CamAPS does not say why it changes the rate; the glucose is only what it was at the time."); }));
+}
+const KEYNAME = { calculatorCarbsGrams: "Carbs in the calculator", calculatorTotalUnits: "Total in the calculator", bolusReviewUnits: "Bolus to deliver", mealFormGrams: "Meal", mealOrSnackFormGrams: "Meal or snack", hypoTreatmentFormGrams: "Sugar for a low", slowMealFormGrams: "Slow carbs" };
+function showPin(m) {
+  if (!m) return;
+  if (m.s) {
+    const s = m.s, rows = [];
+    if (s.carbs != null) rows.push(["Carbs", s.carbs + " g" + (s.carbsFirst != null && s.carbsFirst !== s.carbs ? ` (first typed ${s.carbsFirst} g)` : "")]);
+    for (const [label, [amount, units]] of Object.entries(s.parts || {})) rows.push([esc(label) + (amount != null ? " " + amount : ""), units != null ? sgn(units) + " U" : "–"]);
+    if (s.calculated != null) rows.push(["Calculated by CamAPS", s.calculated + " U"]);
+    if (s.addedByPatient) rows.push(["Changed by you", sgn(s.addedByPatient) + " U"]);
+    if (s.units != null) rows.push(["<b>Given</b>", "<b>" + s.units + " U</b>"]);
+    rows.push(["Glucose then", s.glucose != null ? fmt(s.glucose) + " " + unit() : "–"]);
+    rows.push(["Status", s.typing ? "being typed now" : s.confirmed ? "given" + (s.deliveredAt ? " at " + hhmm(s.deliveredAt) : "") : "not seen as given (maybe cancelled)"]);
+    if (s.corrections) rows.push(["Numbers changed", s.corrections + " time" + (s.corrections > 1 ? "s" : "")]);
+    const trail = (s.trail || []).filter((t) => !String(t[1]).includes(":")).map((t) => [new Date(t[0]).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }), (KEYNAME[t[1]] || t[1]) + ": " + t[2]]);
+    showSheet(kindName(s.kind) + " · " + hhmm(s.start), rows, trail.length ? "Typed, step by step:" : "", trail);
+  } else if (m.e) {
+    const e = m.e;
+    showSheet(kindName(e.kind) + " · " + hhmm(e.at), [["Insulin", e.units != null ? e.units + " U" : "–"], ["Carbs", e.grams != null ? e.grams + " g" : "–"], ...(e.until ? [["Covers until", hhmm(e.until) + (e.ongoing ? " (still going)" : "")]] : [])], "From CamAPS's graph. The calculator's details are only known when it was typed on a phone with Gluco.");
+  } else if (m.n) showSheet("Insulin · " + hhmm(m.n.t), [["Given", m.n.u + " U"]], "From a CamAPS notification.");
+}
+function showSheet(title, rows, note = "", trail = []) {
+  let el = $("#sheet"); if (!el) { el = document.createElement("div"); el.id = "sheet"; document.body.appendChild(el); }
+  el.innerHTML = `<div class="sh-back"></div><div class="sh"><div class="sh-t"><b>${title}</b><button class="btn" id="shClose">✕</button></div>
+    ${rows.map(([k, v]) => `<div class="sh-r"><span>${k}</span><span>${v}</span></div>`).join("")}
+    ${note ? `<div class="fc" style="font-size:12px">${note}</div>` : ""}${trail.map(([t, v]) => `<div class="sh-r small"><span>${t}</span><span>${esc(v)}</span></div>`).join("")}</div>`;
+  const close = () => el.remove();
+  el.querySelector(".sh-back").onclick = close; $("#shClose").onclick = close;
+}
+// ---------- your alarm screens: every alarm's screen, designed here (Glucose.kt cleanLook() keeps it sensible) ----------
+let lookKey = "low";
+const lookKeys = () => [["urgent", "Urgent low"], ["low", "Low"], ["high", "High"], ["nodata", "No sensor"], ["fall", "Falling quickly"], ...(S.custom || []).map((o) => ["custom_" + o.id, o.name])];
+function lookDefaults(key) {
+  const own = (S.custom || []).find((o) => "custom_" + o.id === key);
+  const bg = own?.screen === "blue" ? "#15477E" : own?.screen === "dark" ? "#1C1D21" : key === "low" || key === "urgent" ? "#FF1744" : "#B3261E";
+  return { bg, bg2: key === "low" || key === "urgent" ? "#5C0011" : "#000000", fg: "#FFFFFF", button: "#FFFFFF", buttonText: "#B3261E",
+    blink: (key === "low" || key === "urgent") && (!own || own.screen === "standard") ? "fast" : "none", size: "m", title: "", message: "", stopText: "",
+    showRule: true, showEat: true, showAgo: true, showHint: true, showOpen: true, snooze: [] };
+}
+const SWATCH = ["#B3261E", "#FF1744", "#5C0011", "#FF9F0A", "#FFD60A", "#30D158", "#0A84FF", "#15477E", "#BF5AF2", "#1C1D21", "#000000", "#FFFFFF"];
+function lookEditor() {
+  if (!lookKeys().some(([k]) => k === lookKey)) lookKey = "low";
+  const l = { ...lookDefaults(lookKey), ...((S.looks || {})[lookKey] || {}) };
+  const colour = (id, label, v) => `<div class="lk-c">${label} <input type="color" id="${id}" value="${v}"><span class="sw8">${SWATCH.map((c) => `<i data-col="${id}" data-v="${c}" style="background:${c}"></i>`).join("")}</span></div>`;
+  const box = (id, label, on) => `<label class="lk-b"><input type="checkbox" id="${id}"${on ? " checked" : ""}> ${label}</label>`;
+  return `<div id="lookEditor" class="row col lv">
+    <div>Alarm <select id="lookKey" class="snd">${lookKeys().map(([k, n]) => `<option value="${k}"${k === lookKey ? " selected" : ""}>${esc(n)}${(S.looks || {})[k] ? " · own design" : ""}</option>`).join("")}</select></div>
+    <div class="lk-prev" id="lkPrev"></div>
+    <div>Title <input id="lkTitle" class="lvn lk-t" maxlength="40" placeholder="as usual" value="${esc(l.title)}"></div>
+    <div>Message <input id="lkMsg" class="lvn lk-t" maxlength="200" placeholder="e.g. Drink juice from the fridge" value="${esc(l.message)}"></div>
+    ${colour("lkBg", "Background", l.bg)}${colour("lkBg2", "Blinks with", l.bg2)}${colour("lkFg", "Text", l.fg)}${colour("lkBtn", "Button", l.button)}${colour("lkBtnText", "Button text", l.buttonText)}
+    <div>Blinking <select id="lkBlink" class="snd">${[["none", "No"], ["slow", "Slow (1 s)"], ["fast", "Fast (½ s)"], ["pulse", "Soft pulse"]].map(([k, n]) => `<option value="${k}"${k === l.blink ? " selected" : ""}>${n}</option>`).join("")}</select></div>
+    <div>Number size <select id="lkSize" class="snd">${[["s", "Small"], ["m", "Normal"], ["l", "Large"], ["xl", "Huge"]].map(([k, n]) => `<option value="${k}"${k === l.size ? " selected" : ""}>${n}</option>`).join("")}</select></div>
+    <div>Stop button says <input id="lkStop" class="lvn lk-t" maxlength="40" placeholder="Stop alarm" value="${esc(l.stopText)}"></div>
+    <div>Snooze buttons <input id="lkSnooze" class="lvn lk-t" placeholder="e.g. 10, 30, 60 (minutes)" value="${(l.snooze || []).join(", ")}"></div>
+    <div class="lk-bs">${box("lkRule", "Why it rings", l.showRule)}${box("lkEat", "Sugar to eat", l.showEat)}${box("lkAgo", "How old the value is", l.showAgo)}${box("lkHint", "Hints", l.showHint)}${box("lkOpen", "Open Gluco button", l.showOpen)}</div>
+    <div class="lvb"><button class="btn" id="lkTry">Show it</button><button class="btn solid" id="lkSave">Save</button>${(S.looks || {})[lookKey] ? '<button class="btn" id="lkReset">As it was</button>' : ""}</div>
+  </div>`;
+}
+function lookFromForm() {
+  const v = (id) => ($("#" + id) || {}).value || "", c = (id) => !!($("#" + id) || {}).checked;
+  return { bg: v("lkBg"), bg2: v("lkBg2"), fg: v("lkFg"), button: v("lkBtn"), buttonText: v("lkBtnText"), blink: v("lkBlink"), size: v("lkSize"),
+    title: v("lkTitle").trim(), message: v("lkMsg").trim(), stopText: v("lkStop").trim(),
+    snooze: v("lkSnooze").split(/[^0-9]+/).map(Number).filter((n) => n > 0 && n <= 720).slice(0, 4),
+    showRule: c("lkRule"), showEat: c("lkEat"), showAgo: c("lkAgo"), showHint: c("lkHint"), showOpen: c("lkOpen") };
+}
+let lkTimer = 0;
+function lookPreview() {
+  const p = $("#lkPrev"); if (!p) return;
+  const l = lookFromForm(), name = (lookKeys().find(([k]) => k === lookKey) || [])[1] || "";
+  const size = { s: 30, m: 42, l: 54, xl: 66 }[l.size] || 42;
+  p.style.background = l.bg; p.style.color = l.fg;
+  p.innerHTML = `<div style="font-weight:700;font-size:15px">${esc(l.title || name)}</div><div style="font-weight:700;font-size:${size}px;line-height:1.1">${fmt(S.last || 62)} ↘</div>`
+    + (l.showAgo ? '<div style="font-size:11px">2 min ago</div>' : "") + (l.message ? `<div style="font-weight:700;font-size:13px">${esc(l.message)}</div>` : "")
+    + (l.showRule ? '<div style="font-size:11px">why it rings</div>' : "") + (l.showEat && (lookKey === "low" || lookKey === "urgent") ? '<div style="font-size:11px;font-weight:700">Eat about 12 g of sugar</div>' : "")
+    + `<div class="lk-stop" style="background:${l.button};color:${l.buttonText}">${esc(l.stopText || "Stop alarm")}</div>`
+    + (l.snooze.length ? `<div style="display:flex;gap:4px;justify-content:center">${l.snooze.map((m) => `<span class="lk-sn" style="border-color:${l.fg}">${m >= 60 && m % 60 === 0 ? m / 60 + " h" : m + " min"}</span>`).join("")}</div>` : "");
+  clearInterval(lkTimer);
+  if (l.blink !== "none") { let i = 0; lkTimer = setInterval(() => { if (!document.body.contains(p)) return clearInterval(lkTimer); p.style.background = l.blink === "pulse" ? `color-mix(in srgb, ${l.bg} ${Math.round((Math.sin(i++ * 0.3) + 1) * 50)}%, ${l.bg2})` : (i++ % 2 ? l.bg2 : l.bg); }, l.blink === "slow" ? 1000 : l.blink === "pulse" ? 80 : 500); }
+}
+// ---------- own alarms: where, and editing ----------
+const whereFields = () => `
+      <div>Where <select id="ownWhere" class="snd"><option value="">everywhere</option><option value="at">only at a place</option><option value="away">only away from a place</option></select></div>
+      <div id="ownPlace" hidden>Place <input id="ownPlaceName" class="lvn lk-t" maxlength="40" placeholder="e.g. Home"> within ${lvN("ownPlaceR", 300, 50, 50000, 50)} m
+        <div style="display:flex;gap:8px;align-items:center;margin-top:6px"><button type="button" class="btn" id="ownHere">Use where I am now</button><small id="ownHereT" style="display:inline;color:var(--muted)"></small></div>
+        ${!S.location?.allowed ? '<div><button type="button" class="btn solid" data-ask="location">Allow location</button></div>' : !S.location?.background ? '<div><button type="button" class="btn" data-ask="locationBg">Allow it all the time</button> <small style="display:inline;color:var(--muted)">(so it works with the screen off)</small></div>' : ""}
+      </div>`;
+function ownFill(o) {
+  const set1 = (id, v) => { const e = $("#" + id); if (e && v != null) e.value = v; };
+  const k = ownKind(o);
+  set1("ownName", o.name); set1("ownKind", k); $("#ownKind").onchange();
+  if (k === "level") { set1("ownBelow", o.below ? "1" : "0"); set1("ownLevel", o.level); set1("ownMin", o.min); }
+  else if (k === "fall") set1("ownFall", o.fallRate);
+  else if (k === "rise") set1("ownRise", o.value);
+  else if (k === "predict") { set1("ownPLevel", o.level); set1("ownPMin", o.min); }
+  else if (k === "flat") set1("ownFlat", o.min);
+  else if (k === "basalcut") set1("ownCut", o.min);
+  else if (k === "basalboost") set1("ownBoost", o.min);
+  else set1({ dayins: "ownDay", reservoir: "ownRes", battery: "ownBat", sensor: "ownSens", pump: "ownPump" }[k], o.value);
+  set1("ownDisplay", o.popup ? "popup" : "screen"); $("#ownDisplay").onchange();
+  set1("ownScreen", o.screen || "standard"); set1("ownSound", o.sound); set1("ownQuiet", o.quiet || 0); set1("ownMessage", o.message || "");
+  set1("ownWhere", o.placeMode || ""); $("#ownWhere").onchange();
+  set1("ownPlaceName", o.placeName || ""); set1("ownPlaceR", o.placeR || 300);
+  const d = $("#ownDraft"); d.dataset.lat = o.placeLat || ""; d.dataset.lon = o.placeLon || ""; d.dataset.editing = o.id; d.dataset.edited = "1";
+  if (o.placeLat) $("#ownHereT").textContent = o.placeLat.toFixed(4) + ", " + o.placeLon.toFixed(4);
+  $("#ownAdd").textContent = "Save changes"; d.scrollIntoView({ behavior: "smooth", block: "center" });
 }
 const sw = (id, on, label, sub = "") => `<div class="row"><div>${label}${sub ? `<small>${sub}</small>` : ""}</div><label class="sw"><input type="checkbox" id="${id}"${on ? " checked" : ""}><i></i></label></div>`;
 const seg = (id, val, opts) => `<div class="seg" id="${id}">${opts.map(([v, l]) => `<button type="button" data-v="${v}" aria-pressed="${v === val}">${l}</button>`).join("")}</div>`;
@@ -330,12 +564,13 @@ function ownBuild() {
 function ownList() {
   const l = S.custom || [], sn = S.sounds || {};
   return l.map((o) => row(esc(o.name) + (S.customNow === o.id ? ' <span class="own-on">· ringing</span>' : ""),
-      `${ownDesc(o)} · ${o.popup ? "pop-up" : esc(sn[o.sound] || o.sound)}${o.quiet ? " · quiet " + spLabel(o.quiet) + " after Stop" : ""}`,
-      `<label class="sw"><input type="checkbox" data-own-on="${esc(o.id)}"${o.on !== false ? " checked" : ""}><i></i></label><button class="btn" data-own-del="${esc(o.id)}" aria-label="Delete">✕</button>`)).join("")
+      `${ownDesc(o)}${o.placeMode ? " · only " + (o.placeMode === "at" ? "at " : "away from ") + esc(o.placeName || "the place") : ""} · ${o.popup ? "pop-up" : esc(sn[o.sound] || o.sound)}${o.quiet ? " · quiet " + spLabel(o.quiet) + " after Stop" : ""}`,
+      `<button class="btn" data-own-edit="${esc(o.id)}">Edit</button><label class="sw"><input type="checkbox" data-own-on="${esc(o.id)}"${o.on !== false ? " checked" : ""}><i></i></label><button class="btn" data-own-del="${esc(o.id)}" aria-label="Delete">✕</button>`)).join("")
     + (l.length >= 20 ? row("20 alarms at most", "Delete one to add another") : `
     <div class="row col lv" id="ownDraft">
       <div>New alarm <input class="lvn" id="ownName" placeholder="Name, e.g. Before bed" maxlength="40" style="width:13em;text-align:left;padding:4px 8px"></div>
       <div>Alarm for <select id="ownKind" class="snd">${["Glucose", "Insulin", "Pump and sensor"].map((g) => `<optgroup label="${g}">${OWN_KINDS.filter((k) => k[2] === g).map((k) => `<option value="${k[0]}">${k[1]}</option>`).join("")}</optgroup>`).join("")}</select></div>${ownFields()}
+${whereFields()}
       <div>Show <select id="ownDisplay" class="snd"><option value="screen">Full alarm screen</option><option value="popup">Pop-up notification</option></select></div>
       <div id="ownAppearance">Screen <select id="ownScreen" class="snd"><option value="standard">Standard</option><option value="blue">Steady blue</option><option value="dark">Steady dark</option></select></div>
       <div id="ownTone">Sound ${sndPick("ownSound", "trill")}</div>
@@ -376,6 +611,7 @@ let previousReading, settingsGroup = "Alarms";
 function paint() {
   const draft = document.querySelector("#ownDraft[data-edited]");
   const hoursDraft = document.querySelector("#hoursEditor[data-edited]");
+  const lookDraft = document.querySelector("#lookEditor[data-edited]");
   read(); const r = S.rules || {}, lv = L(), p = S.perms || {}, rs = S.readings || [], up = S.update || {};
   const v = S.last, mins = v == null ? 0 : Math.max(0, Math.round((S.now - S.lastAt) / 60000)), old = v != null && mins >= 20;
   const kind = v == null ? "" : v < (r.urgent || 55) ? "urgent" : v < (r.under || 70) ? "low" : v > (r.high || 250) ? "high" : "ok";
@@ -427,12 +663,23 @@ function paint() {
     ${ownList()}
   </section>
 
+  <section data-settings="Alarms"><h2>Alarm screens</h2>${lookEditor()}</section>
   <section data-settings="Alarms"><h2>Alarm levels</h2>
     ${sw("alarmHigh", S.alarmHigh !== false, "Enable high alarm", "Choose Sound, Silent or Off in Alarm hours.")}
     ${sw("alarmNodata", S.alarmNodata !== false, "No sensor alarm", "When CamAPS sends nothing for a while")}
     ${levels(r, S.defaults || {})}
   </section>
 
+  <section data-settings="Display"><h2>Forecast</h2>
+    ${S.forecast ? row("Right now", `In 30 min ${fmt(S.forecast.in30 ?? 0)}, in 1 h ${fmt(S.forecast.in60 ?? 0)}, in 2 h ${fmt(S.forecast.in120 ?? 0)} ${unit()}. From ${S.forecast.doses} doses, ${S.forecast.carbs} meals and ${S.forecast.loopChanges} changes CamAPS made.`) : row("No forecast yet", "Needs a reading from the last 20 minutes.")}
+    ${S.forecast ? row("How sure", S.forecast.mae30 != null ? `Over the last 2 days it was off by ±${fmt(S.forecast.mae30)} after 30 min and ±${fmt(S.forecast.mae60 ?? 0)} after 1 h (${S.forecast.scored} checks).` : "It checks itself against what really comes; give it a few hours.") : ""}
+    <div class="row col lv">
+      <div>1 U lowers me by ${lvN("fcIsf", S.forecastSet?.isf || "", 5, 400, 1)} mg/dL <small style="display:inline;color:var(--muted)">${S.forecast ? "now " + S.forecast.isf + ", from " + esc(S.forecast.isfFrom) : ""}</small></div>
+      <div>1 U covers ${lvN("fcCr", S.forecastSet?.cr || "", 1, 100, 0.5)} g of carbs <small style="display:inline;color:var(--muted)">${S.forecast ? "now " + S.forecast.cr + ", from " + esc(S.forecast.crFrom) : ""}</small></div>
+      <div class="lvb"><button class="btn solid" id="fcSave">Save</button> <small style="display:inline;color:var(--muted)">Empty = work it out by itself</small></div>
+    </div>
+    <div class="row"><small>Counts insulin (boluses and what CamAPS added or took away, also what it has planned), carbs, and the change of the last half hour that those don't explain. An estimate to see where it is heading, not a basis for a dose.</small></div>
+  </section>
   <section data-settings="Display"><h2>Always-on display</h2>
     ${p.aod ? sw("aod", lv.aod !== false, "Show the number") : row("Off", "Accessibility → Downloaded apps → Albatross Gluco. It only draws the number.", '<button class="btn solid" data-ask="aod">Turn on</button>', "")}
     ${p.aod ? `
@@ -473,7 +720,7 @@ function paint() {
       link = '<section data-settings="Connections"><h2>Two phones</h2>';
       if (c.companion) link += row("Patient's phone", pe.qr ? "On the patient's phone: Gluco → Two phones → Scan, then type the 16 digits. Same Wi-Fi." + (pe.heardAt ? " Heard from it " + ago(pe.heardAt) + "." : "") : "Connect this phone to Wi-Fi first.", pe.code ? '<button class="btn" id="peerRenew">New code</button>' : "")
         + (pe.qr ? '<div style="text-align:center;padding:12px 0">' + qrSvg(pe.qr, {dark: "#000", light: "#fff"}).replace("<svg", '<svg style="width:200px;height:200px;background:#fff;padding:8px;border-radius:12px"') + '<div style="font:600 21px monospace;letter-spacing:1px;margin-top:8px">' + esc(pe.code) + '</div><small style="color:var(--muted)">The 16 digits are typed by hand, never in the QR code</small></div>' : "");
-      else if (pe.paired) link += row("Spare phone", pe.error ? '<span class="err">Last try failed: ' + esc(pe.error) + "</span>" : pe.sentAt ? "Told it " + ago(pe.sentAt) : "Connected", '<button class="btn" id="peerForget">Disconnect</button>', pe.error ? "bad" : "ok")
+      else if (pe.paired) link += row("Spare phone", pe.error ? '<span class="err">Last try failed: ' + esc(pe.error) + "</span>" : pe.sentAt ? "Told it " + ago(pe.sentAt) : "Connected", '<button class="btn solid" id="peerWake">Wake it</button> <button class="btn" id="peerForget">Disconnect</button>', pe.error ? "bad" : "ok")
         + sw("camapsSignal", c.signal !== false, "Tell it while CamAPS is open", "The spare phone looks at its CamAPS more often while CamAPS is open here and while a meal or bolus is typed.");
       else if (pe.pending) link += row("Type the 16 digits", "Shown on the spare phone under its QR code.", '<input id="peerDigits" inputmode="numeric" maxlength="19" placeholder="0000 0000 0000 0000" style="width:11em"> <button class="btn solid" id="peerGo">Connect</button>');
       else link += row("Spare phone", "Scan the QR code the spare phone shows.", '<button class="btn solid" id="peerScan">Scan</button>');
@@ -550,6 +797,7 @@ function paint() {
   </section>`;
   if (draft) $("#ownDraft")?.replaceWith(draft);
   if (hoursDraft && hoursDraft.querySelector("#hoursKey").value === hoursKey) $("#hoursEditor").replaceWith(hoursDraft);
+  if (lookDraft && lookDraft.querySelector("#lookKey").value === lookKey) $("#lookEditor").replaceWith(lookDraft);
   if (v != null && previousReading !== undefined && previousReading !== v) $("#app .val").classList.add("new-reading");
   previousReading = v;
   showSettingsGroup(settingsGroup);
@@ -628,10 +876,42 @@ function wire() {
     const o = ownBuild(), label = (OWN_KINDS.find((k) => k[0] === o.kind) || [])[1];
     const name = ($("#ownName").value || "").trim() || label || "My alarm";
     if (!(o.level >= 40 && o.level <= 400)) { $("#ownLevel").focus(); return; }
-    delete draft.dataset.edited;
-    set({ custom: [...owns(), { ...o, id: Math.random().toString(36).slice(2, 10), name, screen: $("#ownScreen").value, message: $("#ownMessage").value, popup: display.value === "popup", quiet: +$("#ownQuiet").value || 0, sound: $("#ownSound").value, on: true }] });
+    const where = $("#ownWhere").value, lat = +draft.dataset.lat || 0, lon = +draft.dataset.lon || 0;
+    if (where && !lat && !lon) { $("#ownHereT").textContent = "Tap “Use where I am now” at the place first"; return; }
+    const editing = draft.dataset.editing;
+    const made = { ...o, name, screen: $("#ownScreen").value, message: $("#ownMessage").value, popup: display.value === "popup", quiet: +$("#ownQuiet").value || 0, sound: $("#ownSound").value,
+      placeMode: where, placeLat: lat, placeLon: lon, placeR: +$("#ownPlaceR").value || 300, placeName: ($("#ownPlaceName").value || "").trim() };
+    delete draft.dataset.edited; delete draft.dataset.editing;
+    set({ custom: editing ? owns().map((x) => (x.id === editing ? { ...x, ...made } : x)) : [...owns(), { ...made, id: Math.random().toString(36).slice(2, 10), on: true }] });
   });
   document.querySelectorAll("[data-own-on]").forEach((e) => (e.onchange = () => set({ custom: owns().map((o) => (o.id === e.dataset.ownOn ? { ...o, on: e.checked } : o)) })));
+  document.querySelectorAll("[data-own-edit]").forEach((b) => (b.onclick = () => { const o = (S.custom || []).find((x) => x.id === b.dataset.ownEdit); if (o) ownFill(o); }));
+  const whereSel = $("#ownWhere");
+  if (whereSel) whereSel.onchange = () => { $("#ownPlace").hidden = !whereSel.value; };
+  on("ownHere", () => {
+    let h = {}; try { h = JSON.parse(G.here()); } catch {}
+    if (!h.allowed) { G.ask("location"); return; }
+    if (h.lat == null) { $("#ownHereT").textContent = "No position yet: try again in a moment"; return; }
+    draft.dataset.lat = h.lat; draft.dataset.lon = h.lon; draft.dataset.edited = "1";
+    $("#ownHereT").textContent = `${(+h.lat).toFixed(4)}, ${(+h.lon).toFixed(4)} (±${Math.round(h.acc || 0)} m${h.at && S.now - h.at > 120000 ? ", " + ago(h.at) : ""})`;
+  });
+  // alarm screens
+  const lk = $("#lookEditor");
+  if (lk) {
+    lk.oninput = () => { lk.dataset.edited = "1"; lookPreview(); };
+    $("#lookKey").onchange = (e) => { lookKey = e.target.value; delete lk.dataset.edited; paint(); };
+    lk.querySelectorAll("[data-col]").forEach((i) => (i.onclick = () => { $("#" + i.dataset.col).value = i.dataset.v; lk.dataset.edited = "1"; lookPreview(); }));
+    on("lkTry", () => G.previewLook(lookKey, JSON.stringify(lookFromForm())));
+    on("lkSave", () => { delete lk.dataset.edited; set({ look: { key: lookKey, look: lookFromForm() } }); });
+    on("lkReset", () => { delete lk.dataset.edited; set({ look: { key: lookKey } }); });
+    lookPreview();
+  }
+  // forecast, graph, wake
+  on("fcSave", () => { G.forecastSet(+$("#fcIsf").value || 0, +$("#fcCr").value || 0); setTimeout(paint, 300); });
+  on("fullOpen", openFull);
+  on("peerWake", () => G.peerWake());
+  const small = $("#smallChart"); if (small) { bindPins(small); small.onclick = (e) => { if (!e.target.closest("[data-pin],[data-change]")) openFull(); }; }
+  if (FS && $("#full")) { /* the full-screen graph keeps its place; it redraws when reopened */ }
   document.querySelectorAll("[data-own-del]").forEach((b) => (b.onclick = () => set({ custom: owns().filter((o) => o.id !== b.dataset.ownDel) })));
   // sections fold (remembered on this phone; kept in memory too, so folding works even where the page can't save)
   const shut = gluShut();

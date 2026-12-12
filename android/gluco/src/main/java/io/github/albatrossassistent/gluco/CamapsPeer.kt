@@ -48,7 +48,7 @@ internal object CamapsPeer {
     fun qr(c: Context): String? = ip(c)?.let { "gluco-peer:1:$it:$PORT:${id(c)}" }
     fun spaced(code: String) = code.chunked(4).joinToString(" ")
 
-    class Server(private val c: Context, private val onSignal: (String) -> Unit) {
+    class Server(private val c: Context, private val onSignal: (String) -> String?) {
         @Volatile private var running = false
         private var socket: ServerSocket? = null
         private var newest = 0L
@@ -80,11 +80,12 @@ internal object CamapsPeer {
             ci.init(Cipher.DECRYPT_MODE, key(code(c), id(c)), GCMParameterSpec(128, iv))
             val j = JSONObject(String(ci.doFinal(ct)))
             val at = j.getLong("t"); val state = j.getString("s")
-            if (Math.abs(System.currentTimeMillis() - at) > 120_000L || at <= newest || state !in setOf("open", "entering", "closed", "hello")) return
+            if (Math.abs(System.currentTimeMillis() - at) > 120_000L || at <= newest || state !in setOf("open", "entering", "closed", "hello", "wake")) return
             newest = at
-            client.getOutputStream().apply { write("ok\n".toByteArray()); flush() }
             p(c).edit().putLong("heardAt", System.currentTimeMillis()).apply()
-            onSignal(state)
+            // "wake" is answered with what the spare phone could do: "ok opened" or "ok locked"
+            val reply = onSignal(state)?.let { "ok $it" } ?: "ok"
+            client.getOutputStream().apply { write("$reply\n".toByteArray()); flush() }
         }
     }
 
@@ -113,7 +114,7 @@ internal object CamapsPeer {
     fun forget(c: Context) = p(c).edit().remove("spare").remove("pending").apply()
 
     /** Throws when the spare phone can't be reached or didn't accept the message (wrong code or a clock that is far off). */
-    fun sendNow(c: Context, state: String) {
+    fun sendNow(c: Context, state: String): String {
         val (ip, port, id, code) = spare(c) ?: throw IllegalStateException("not paired")
         val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
         val ci = Cipher.getInstance("AES/GCM/NoPadding")
@@ -122,10 +123,11 @@ internal object CamapsPeer {
         Socket().use { s ->
             s.connect(InetSocketAddress(ip, port.toInt()), 2000); s.soTimeout = 3000
             s.getOutputStream().apply { write((b64(iv) + "." + b64(ct) + "\n").toByteArray()); flush() }
-            val answer = s.getInputStream().bufferedReader().readLine()
-            if (answer != "ok") throw IllegalStateException("wrong code")
+            val answer = s.getInputStream().bufferedReader().readLine() ?: ""
+            if (answer != "ok" && !answer.startsWith("ok ")) throw IllegalStateException("wrong code")
+            p(c).edit().putLong("sentAt", System.currentTimeMillis()).putString("error", "").apply()
+            return answer.removePrefix("ok").trim()
         }
-        p(c).edit().putLong("sentAt", System.currentTimeMillis()).putString("error", "").apply()
     }
     fun failed(c: Context, e: Exception) = p(c).edit().putString("error", e.message ?: e.javaClass.simpleName).apply()
 

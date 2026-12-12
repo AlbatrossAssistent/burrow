@@ -21,6 +21,8 @@ internal class EntrySession(val start: Long) {
     var awaitCalc = true
     val seen = mutableMapOf<String, Double>()
     val trail = mutableListOf<Triple<Long, String, Double>>()   // every change of a number, in order
+    /** the calculator's lines as last shown: label -> (amount, units), e.g. "Glukose" -> (180, -1.0) */
+    val parts = LinkedHashMap<String, Pair<Double?, Double?>>()
 
     val kind: String get() = when {
         units != null && carbs != null -> "meal"
@@ -35,7 +37,7 @@ internal class EntrySession(val start: Long) {
         return ((u - c) * 20).roundToInt() / 20.0
     }
     /** How many times a number was changed after it first appeared. */
-    val corrections: Int get() = trail.groupBy { it.second }.values.sumOf { (it.size - 1).coerceAtLeast(0) }
+    val corrections: Int get() = trail.filter { ':' !in it.second }.groupBy { it.second }.values.sumOf { (it.size - 1).coerceAtLeast(0) }
 }
 
 /** Follows the entry screens while the patient types, and keeps what came out of each use. Pure logic, no Android. */
@@ -47,6 +49,7 @@ internal class EntryLog {
         val carbKeys = listOf("calculatorCarbsGrams", "mealFormGrams", "mealOrSnackFormGrams", "hypoTreatmentFormGrams", "slowMealFormGrams")
         val unitKeys = listOf("calculatorTotalUnits", "bolusReviewUnits")
         val keys = carbKeys + unitKeys
+        fun wanted(key: String) = key in keys || key.startsWith("calcA:") || key.startsWith("calcU:")
         const val IDLE = 6_000L
         const val KEEP = 48 * 3_600_000L
     }
@@ -54,11 +57,16 @@ internal class EntryLog {
     /** [form] holds the form numbers read from one screen. Returns true when something changed. */
     fun feed(now: Long, form: Map<String, Double>): Boolean {
         var changed = endIfIdle(now)
-        val values = form.filterKeys { it in keys }
+        val values = form.filterKeys { wanted(it) }
         if (values.isEmpty()) return changed
         val s = current ?: EntrySession(now).also { current = it }
         for ((key, v) in values) {
             if (s.seen[key] != v) { s.seen[key] = v; s.trail += Triple(now, key, v); changed = true }
+            if (key.startsWith("calcA:") || key.startsWith("calcU:")) {
+                val name = key.substring(6); val old = s.parts[name] ?: (null to null)
+                s.parts[name] = if (key.startsWith("calcA:")) v to old.second else old.first to v
+                continue
+            }
             when (key) {
                 in carbKeys -> {
                     // the form for a particular kind of carbs beats the plain one
@@ -125,6 +133,8 @@ internal object CamapsEntries {
                 if (!j.isNull("calculated")) calculated = j.getDouble("calculated")
                 if (!j.isNull("units")) units = j.getDouble("units")
                 confirmed = j.optBoolean("confirmed"); if (!j.isNull("deliveredAt")) deliveredAt = j.getLong("deliveredAt")
+                j.optJSONObject("parts")?.let { o -> for (k in o.keys()) o.optJSONArray(k)?.let { a ->
+                    parts[k] = (if (a.isNull(0)) null else a.getDouble(0)) to (if (a.isNull(1)) null else a.getDouble(1)) } }
                 val t = j.optJSONArray("trail") ?: JSONArray()
                 for (k in 0 until t.length()) t.getJSONArray(k).let { trail += Triple(it.getLong(0), it.getString(1), it.getDouble(2)) }
             }
@@ -136,6 +146,7 @@ internal object CamapsEntries {
         .put("addedByPatient", s.addedByPatient ?: JSONObject.NULL).put("corrections", s.corrections)
         .put("confirmed", s.confirmed).put("deliveredAt", s.deliveredAt ?: JSONObject.NULL)
         .put("trail", JSONArray(s.trail.map { JSONArray().put(it.first).put(it.second).put(it.third) }))
+        .put("parts", JSONObject().apply { for ((k, p) in s.parts) put(k, JSONArray().put(p.first ?: JSONObject.NULL).put(p.second ?: JSONObject.NULL)) })
     private fun save(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
         .putString("done", JSONArray(log.done.map(::json)).toString()).apply()
 
@@ -159,7 +170,10 @@ internal object CamapsEntries {
         val midnight = Calendar.getInstance().apply { timeInMillis = now; set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
         val today = log.done.filter { it.end >= midnight && it.confirmed && it.units != null }
         val rows = (listOfNotNull(log.current) + log.done.reversed()).filter { now - it.end < EntryLog.KEEP }
-        return JSONObject().put("sessions", JSONArray(rows.map { json(it).put("typing", it === log.current) }))
+        // the glucose when it was typed (from the history), for the pin on the graph
+        val hist = GlucoHistory.read(c, now - EntryLog.KEEP - 3_600_000L, now)
+        fun near(t: Long) = hist.minByOrNull { abs(it.first - t) }?.takeIf { abs(it.first - t) < 10 * 60_000L }?.second
+        return JSONObject().put("sessions", JSONArray(rows.map { json(it).put("typing", it === log.current).put("glucose", near(it.start) ?: JSONObject.NULL) }))
             .put("patientUnitsToday", today.sumOf { it.units!! })
             .put("addedByPatientToday", today.sumOf { it.addedByPatient ?: 0.0 })
             .put("count", today.size)

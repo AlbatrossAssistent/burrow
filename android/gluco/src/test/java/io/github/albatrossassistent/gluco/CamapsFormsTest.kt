@@ -11,7 +11,8 @@ class CamapsFormsTest {
         val calculator = listOf(label("Mahlzeitengröße"), label("Weiter"), label("Kohlenhydrate", 0, 40),
             label("18", 50, 40), label("=", 94, 40), label("2,1", 140, 40), label("97", 50, 15),
             label("2,4", 50, 80), label("Gesamtmenge in Einheiten", 50, 97))
-        assertEquals(mapOf("calculatorCarbsGrams" to 18.0, "calculatorTotalUnits" to 2.4), CamapsForms.read(calculator))
+        // the calculator's lines come along too: 18 g of carbs give 2.1 U
+        assertEquals(mapOf("calculatorCarbsGrams" to 18.0, "calculatorTotalUnits" to 2.4, "calcA:Kohlenhydrate" to 18.0, "calcU:Kohlenhydrate" to 2.1), CamapsForms.read(calculator))
         assertEquals(mapOf("bolusReviewUnits" to 2.4), CamapsForms.read(listOf(label("Abgabe"), label("Zurück"),
             label("2,4", 50, 35), label("IE", 50, 51))))
         assertEquals(emptyMap<String, Double>(), CamapsForms.read(listOf(label("2,4"), label("IE", 0, 16))))
@@ -52,5 +53,11 @@ class CamapsFormsTest {
             assertEquals(emptyMap<String, Double>(), CamapsForms.read(home + box("00:54:05", 73, 2300, 209, 2400)))
             assertEquals(emptyMap<String, Double>(), CamapsForms.read(home + box("00:54:05", 1060, 1857, 1075, 2023)))
         }
+    }
+
+    @Test fun calculatorLinesWithAMinusAreTakenAway() {
+        val rows = listOf(label("Glukose", 0, 60), label("180", 120, 60), label("mg/dL", 160, 60), label("=", 220, 60), label("-1,0", 260, 60), label("IE", 320, 60),
+            label("Aktives Insulin", 0, 90), label("=", 220, 90), label("−", 250, 90), label("0,5", 262, 90), label("IE", 320, 90))
+        assertEquals(mapOf("calcA:Glukose" to 180.0, "calcU:Glukose" to -1.0, "calcU:Aktives Insulin" to -0.5), CamapsForms.calcRows(rows))
     }
 }

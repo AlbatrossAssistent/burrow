@@ -26,6 +26,29 @@ internal object CamapsForms {
             ("Abgabe" in words && "Zurück" in words) || ("Mahlzeit" in words && "Bestätigen" in words && "Abbrechen" in words)
     }
 
+    private val unitWords = setOf("g", "IE", "U", "E", "UI", "mg/dL", "mmol/L", "=", "+", "-", "−")
+    /**
+     * The calculator's lines "<label> <amount> <unit> = <units> IE" (carbs, glucose, active insulin... whatever CamAPS lists):
+     * calcA:<label> is the amount typed or measured, calcU:<label> the units it gives (negative when it takes some off).
+     * The labels are taken as they are written, so lines this code has never seen are kept too.
+     */
+    fun calcRows(labels: List<FormLabel>): Map<String, Double> = buildMap {
+        for (eq in labels.filter { it.text == "=" }) {
+            val row = labels.filter { it !== eq && abs(it.midY - eq.midY) <= eq.height }
+            val name = row.filter { it.right <= eq.left && !numeric.matches(it.text.replace("−", "").replace("-", "")) && it.text !in unitWords && it.text.any(Char::isLetter) }
+                .minByOrNull { it.left } ?: continue
+            fun num(l: FormLabel) = l.text.replace('−', '-').replace(',', '.').replace(" ", "").toDoubleOrNull()
+            val signed = Regex("""[-−]?\s?\d{1,4}(?:[.,]\d{1,3})?""")
+            val amount = row.filter { it.left >= name.right && it.right <= eq.left && signed.matches(it.text) }.mapNotNull(::num).singleOrNull()
+            val unitLabel = row.filter { it.left >= eq.right && signed.matches(it.text) }.minByOrNull { it.left }
+            val units = unitLabel?.let(::num)
+            // a minus sign drawn on its own just before the number
+            val minus = unitLabel != null && row.any { it.midX > eq.right && it.left < unitLabel.left && (it.text == "-" || it.text == "−") }
+            amount?.let { put("calcA:" + name.text, it) }
+            units?.let { put("calcU:" + name.text, if (minus && it > 0) -it else it) }
+        }
+    }
+
     fun read(labels: List<FormLabel>): Map<String, Double> {
         val words = labels.map { it.text }.toSet()
         val numbers = labels.filter { numeric.matches(it.text) }
@@ -50,6 +73,7 @@ internal object CamapsForms {
                         abs(n.midY - label.midY) <= label.height / 2 }
                 }.map { it.amount() }.distinct().singleOrNull()
                 carbs?.let { put("calculatorCarbsGrams", it) }
+                putAll(calcRows(labels))
             }
             if ("Abgabe" in words && "Zurück" in words) above("IE")?.let { put("bolusReviewUnits", it) }
 

@@ -13,6 +13,9 @@ object GlucoseHost {
     fun active(c: Context) = !GlucoLink.ready(c)
     // values from CamAPS FX's own screens: only Albatross Gluco reads them
     fun camaps(c: Context, key: String): Double? = null
+    fun predict(c: Context, minutes: Int): Double? = null
+    fun where(c: Context): DoubleArray? = null
+    fun reading(c: Context, at: Long, v: Int) {}
     fun openIntent(c: Context): Intent = Intent(c, MainActivity::class.java)
     fun note(c: Context, title: String, text: String, id: Int) = Actions.notify(c, title, text, id)
     fun changed(c: Context, preview: Boolean = false) {}

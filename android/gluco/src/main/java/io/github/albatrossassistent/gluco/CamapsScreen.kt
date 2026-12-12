@@ -91,6 +91,7 @@ class CamapsScreen : AccessibilityService() {
     private fun peerListen() {
         val on = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("companion", false)
         if (on && peerServer == null) peerServer = CamapsPeer.Server(this) { state ->
+            if (state == "wake") return@Server wake()
             if (state != "hello") {
                 val before = peerState
                 peerState = state; peerSeenAt = SystemClock.elapsedRealtime()
@@ -98,6 +99,7 @@ class CamapsScreen : AccessibilityService() {
                 if (before != state && (before == "entering" || state == "closed"))
                     handler.postDelayed({ infoAt = 0; chartAt = 0 }, 6_000L)
             }
+            null
         }.also { it.start() }
         if (!on) { peerServer?.stop(); peerServer = null }
     }
@@ -275,8 +277,34 @@ class CamapsScreen : AccessibilityService() {
         return node?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
     }
 
+    // The patient's phone asked the spare to wake up (Two phones → Wake): the screen turns on and CamAPS opens, so reading goes on.
+    // A phone locked with a PIN stays locked: Gluco can't and won't get past that. It answers "locked" so the other phone can say so.
+    private fun locked() = getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
+    private fun wake(): String {
+        @Suppress("DEPRECATION") runCatching { getSystemService(android.os.PowerManager::class.java)
+            .newWakeLock(android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK or android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP, "gluco:wake").acquire(10_000L) }
+        if (locked()) return "locked"
+        handler.post { openCamaps() }
+        return "opened"
+    }
+    private fun openCamaps() {
+        if (locked()) return
+        val pkg = packages.firstOrNull { packageManager.getLaunchIntentForPackage(it) != null } ?: return
+        try { startActivity(packageManager.getLaunchIntentForPackage(pkg)!!.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
+        infoAt = 0; chartAt = 0
+    }
+    // a spare phone (companion on): once it is unlocked (also after a restart), CamAPS comes up by itself and reading starts
+    private val unlocked = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: Context, i: android.content.Intent) {
+            if (getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("companion", false)) handler.postDelayed({ openCamaps() }, 1_500L)
+        }
+    }
+    private var unlockWatch = false
+
     override fun onServiceConnected() {
         super.onServiceConnected()
+        if (!unlockWatch) { unlockWatch = true; registerReceiver(unlocked, android.content.IntentFilter(android.content.Intent.ACTION_USER_PRESENT)) }
+        if (getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("companion", false)) handler.postDelayed({ openCamaps() }, 3_000L)
         handler.removeCallbacks(rescan)
         handler.post(rescan)
         handler.removeCallbacks(peerCheck)
@@ -333,8 +361,8 @@ class CamapsScreen : AccessibilityService() {
         val now = System.currentTimeMillis()
         // meal and bolus screens: every change of a number is followed, so what was typed, corrected and added is known
         if (CamapsForms.entering(labels) || found.keys.any { it in EntryLog.keys }) enteringAt = SystemClock.elapsedRealtime()
-        CamapsEntries.feed(this, now, found.filterKeys { it in EntryLog.keys }, found["lastBolusUnits"])
-        val changed = (found.mapValues { it.value.toString() } + texts).filter { (key, value) ->
+        CamapsEntries.feed(this, now, found.filterKeys { EntryLog.wanted(it) }, found["lastBolusUnits"])
+        val changed = (found.filterKeys { ':' !in it }.mapValues { it.value.toString() } + texts).filter { (key, value) ->
             p.getString(key, null) != value || now - p.getLong(key + "At", 0) !in 0L until 60_000L
         }
         if (changed.isEmpty() && now - p.getLong("inspected", 0) in 0L until 60_000L) return

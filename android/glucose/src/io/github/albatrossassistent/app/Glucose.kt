@@ -96,7 +96,7 @@ object Glucose {
         for (key in alarmKeys(c)) put(key, JSONArray().put(configuredMode(c, key, true)).put(configuredMode(c, key, false)))
     }
     private fun alarmKeys(c: Context) = scheduledKinds + owns(c).map { "custom_" + it.id }
-    private fun ringingKey(c: Context): String {
+    fun ringingKey(c: Context): String {
         val p = prefs(c)
         val custom = p.getString("customId", "").orEmpty()
         return if (custom.isNotEmpty()) "custom_$custom" else if (urgent(c)) "urgent" else p.getString("kind", "high") ?: "high"
@@ -173,6 +173,7 @@ object Glucose {
         if (l.isNotEmpty() && now - l.last().first < MIN) l[l.size - 1] = now to v else l.add(now to v)
         saveReadings(c, l)
         prefs(c).edit().putLong("lastAt", now).putInt("last", v).putString("raw", raw.take(160)).apply()
+        try { GlucoseHost.reading(c, now, v) } catch (_: Exception) {}
         NotificationManagerCompat.from(c).cancel(NOTE_STALE)
         schedule(c, "stale", now + STALE_MIN * MIN)
         GlucoseLive.show(c, v, l, now)
@@ -280,7 +281,9 @@ object Glucose {
     // basalcut / basalboost (CamAPS has held back / added insulin for min minutes). quiet: minutes quiet after Stop (0 = the general time).
     data class Own(val id: String, val name: String, val below: Boolean, val level: Int, val min: Int,
                    val sound: String, val on: Boolean, val fallRate: Int, val popup: Boolean, val message: String, val screen: String,
-                   val kind: String = if (fallRate > 0) "fall" else "level", val value: Double = 0.0, val quiet: Int = 0)
+                   val kind: String = if (fallRate > 0) "fall" else "level", val value: Double = 0.0, val quiet: Int = 0,
+                   // where: "" everywhere, "at" only within placeR metres of the place, "away" only farther than that
+                   val placeMode: String = "", val placeLat: Double = 0.0, val placeLon: Double = 0.0, val placeR: Int = 300, val placeName: String = "")
     val OWN_KINDS = listOf("level", "fall", "rise", "predict", "flat", "reservoir", "battery", "sensor", "pump", "dayins", "basalcut", "basalboost")
     private val DURATION_KINDS = setOf("level", "flat", "basalcut", "basalboost")
     private fun readOwn(o: JSONObject, id: String) = Own(id, o.optString("name", "My alarm").trim().ifEmpty { "My alarm" }.take(40),
@@ -289,14 +292,17 @@ object Glucose {
         o.optInt("fallRate").coerceIn(0, 5), o.optBoolean("popup"), o.optString("message").trim().take(160),
         o.optString("screen").takeIf { it == "blue" || it == "dark" } ?: "standard",
         o.optString("kind").takeIf { it in OWN_KINDS } ?: if (o.optInt("fallRate") > 0) "fall" else "level",
-        o.optDouble("value", 0.0).let { if (it.isNaN()) 0.0 else it }.coerceIn(0.0, 5000.0), o.optInt("quiet", 0).coerceIn(0, 720))
+        o.optDouble("value", 0.0).let { if (it.isNaN()) 0.0 else it }.coerceIn(0.0, 5000.0), o.optInt("quiet", 0).coerceIn(0, 720),
+        o.optString("placeMode").takeIf { it == "at" || it == "away" } ?: "", o.optDouble("placeLat", 0.0).let { if (it.isNaN()) 0.0 else it.coerceIn(-90.0, 90.0) },
+        o.optDouble("placeLon", 0.0).let { if (it.isNaN()) 0.0 else it.coerceIn(-180.0, 180.0) }, o.optInt("placeR", 300).coerceIn(50, 50_000), o.optString("placeName").trim().take(40))
     fun owns(c: Context): List<Own> = try {
         val a = JSONArray(prefs(c).getString("custom", "[]"))
         (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { readOwn(it, it.optString("id")) }.filter { it.id.isNotEmpty() }
     } catch (_: Exception) { emptyList() }
     private fun ownsJson(l: List<Own>) = JSONArray(l.map { JSONObject().put("id", it.id).put("name", it.name).put("below", it.below)
         .put("level", it.level).put("min", it.min).put("sound", it.sound).put("on", it.on).put("fallRate", it.fallRate)
-        .put("popup", it.popup).put("message", it.message).put("screen", it.screen).put("kind", it.kind).put("value", it.value).put("quiet", it.quiet) })
+        .put("popup", it.popup).put("message", it.message).put("screen", it.screen).put("kind", it.kind).put("value", it.value).put("quiet", it.quiet)
+        .put("placeMode", it.placeMode).put("placeLat", it.placeLat).put("placeLon", it.placeLon).put("placeR", it.placeR).put("placeName", it.placeName) })
     // the own alarm that rings now (or null)
     fun ownNow(c: Context): Own? { val id = prefs(c).getString("customId", "") ?: ""; return if (id.isEmpty()) null else owns(c).find { it.id == id } }
     // since when the readings have been under (or over) a level without a break
@@ -310,7 +316,7 @@ object Glucose {
     private fun checkOwn(c: Context, l: List<Pair<Long, Int>>, now: Long): Boolean {
         val p = prefs(c)
         for (o in owns(c)) {
-            if (!o.on || !allowed(c, "custom_" + o.id, now)) continue
+            if (!o.on || !allowed(c, "custom_" + o.id, now) || !placeOk(c, o)) continue
             val s = ownSince(c, o, l) ?: continue
             if ((o.kind in DURATION_KINDS && now - s < o.min * MIN) || now < p.getLong("cq_" + o.id, 0)) continue
             if (mode(c, "custom_" + o.id, now) == "popup") {
@@ -330,6 +336,13 @@ object Glucose {
         }
         return false
     }
+    // the place rule of an own alarm: when where the phone is isn't known, it counts as met (an alarm rather rings than not)
+    private fun placeOk(c: Context, o: Own): Boolean {
+        if (o.placeMode.isEmpty()) return true
+        val here = GlucoseHost.where(c) ?: return true
+        val d = FloatArray(1); android.location.Location.distanceBetween(here[0], here[1], o.placeLat, o.placeLon, d)
+        return if (o.placeMode == "at") d[0] <= o.placeR else d[0] > o.placeR
+    }
     private fun ownQuiet(o: Own) = if (o.quiet > 0) o.quiet else QUIET_MIN
     // since when the condition of an own alarm holds (null: it doesn't). The ones that need a minimum time return when it began.
     private fun ownSince(c: Context, o: Own, l: List<Pair<Long, Int>>): Long? {
@@ -339,8 +352,10 @@ object Glucose {
             "fall" -> { val rate = perMin(l) ?: return null; l.last().first.takeIf { rate <= -o.fallRate } }
             "rise" -> { val rate = perMin(l) ?: return null; l.last().first.takeIf { fresh && rate >= o.value } }
             "predict" -> {
-                val rate = perMin(l) ?: return null; val v = l.last().second
-                l.last().first.takeIf { fresh && v > o.level && rate < 0 && v + rate * o.min <= o.level }
+                // the forecast (insulin, carbs, the loop's changes) when there is one, else the straight line of the last minutes
+                val v = l.last().second
+                val ahead = GlucoseHost.predict(c, o.min) ?: perMin(l)?.let { v + it * o.min } ?: return null
+                l.last().first.takeIf { fresh && v > o.level && ahead <= o.level }
             }
             "flat" -> {
                 if (!fresh) return null
@@ -362,7 +377,7 @@ object Glucose {
     fun ownText(c: Context, o: Own) = when (o.kind) {
         "fall" -> "Falling at least ${rateText(c, o.fallRate.toDouble())} per minute"
         "rise" -> "Rising at least ${rateText(c, o.value)} per minute"
-        "predict" -> "Heading under ${fmt(c, o.level)} ${unitName(c)} within ${dur(o.min)}"
+        "predict" -> "Heading under ${fmt(c, o.level)} ${unitName(c)} within ${dur(o.min)}" + (GlucoseHost.predict(c, o.min)?.let { " (forecast ${fmt(c, it.toInt())})" } ?: "")
         "flat" -> "No change in the reading for ${dur(o.min)}: check the sensor"
         "reservoir" -> "Pump reservoir under ${num(o.value)} U"
         "battery" -> "Pump battery under ${num(o.value)} %"
@@ -409,6 +424,18 @@ object Glucose {
     }
 
     // "Display over other apps": with it Android lets the alarm page open over whatever app is in use, not just as a banner
+    private val COLOR = Regex("^#[0-9A-Fa-f]{6}$")
+    // only known fields, sensible values: the alarm screen must always work, whatever was saved
+    private fun cleanLook(o: JSONObject): JSONObject {
+        val out = JSONObject()
+        for (k in listOf("bg", "bg2", "fg", "button", "buttonText")) o.optString(k).takeIf { COLOR.matches(it) }?.let { out.put(k, it) }
+        o.optString("blink").takeIf { it in listOf("none", "slow", "fast", "pulse") }?.let { out.put("blink", it) }
+        o.optString("size").takeIf { it in listOf("s", "m", "l", "xl") }?.let { out.put("size", it) }
+        for (k in listOf("title", "message", "stopText")) o.optString(k).trim().take(if (k == "message") 200 else 40).takeIf { it.isNotEmpty() }?.let { out.put(k, it) }
+        for (k in listOf("showRule", "showEat", "showAgo", "showTrend", "showOpen", "showHint")) if (o.has(k)) out.put(k, o.optBoolean(k, true))
+        o.optJSONArray("snooze")?.let { a -> out.put("snooze", JSONArray((0 until minOf(a.length(), 4)).map { a.optInt(it) }.filter { it in 1..720 }.distinct())) }
+        return out
+    }
     fun canOverlay(c: Context) = android.provider.Settings.canDrawOverlays(c)
     fun state(c: Context): JSONObject {
         val p = prefs(c); val l = readings(c); val now = System.currentTimeMillis()
@@ -427,7 +454,7 @@ object Glucose {
             .put("ownLevels", LEVEL_KEYS.any { p.contains(it) })
             .put("alarmHigh", p.getBoolean("alarmHigh", true)).put("alarmNodata", p.getBoolean("alarmNodata", true)).put("vibrate", p.getBoolean("vibrate", true)).put("keyStop", p.getBoolean("keyStop", true))
             .put("repeat", REPEAT_MIN).put("quiet", QUIET_MIN)
-            .put("custom", ownsJson(owns(c))).put("customNow", ownNow(c)?.takeIf { alarming(c) }?.id ?: JSONObject.NULL)
+            .put("custom", ownsJson(owns(c))).put("looks", try { JSONObject(p.getString("looks", "{}") ?: "{}") } catch (_: Exception) { JSONObject() }).put("customNow", ownNow(c)?.takeIf { alarming(c) }?.id ?: JSONObject.NULL)
             .put("alarmHours", hoursJson(c)).put("alarmModes", modesJson(c))
             .put("fallOn", fallOn(c)).put("fallRate", fallRate(c)).put("perMin", perMin(l) ?: JSONObject.NULL)
             .put("sugarEatenAt", p.getLong("sugarEatenAt", 0)).put("eatTarget", eatTarget(c)).put("eatPerG", eatPerG(c).toDouble()).put("eatSport", p.getInt("eatSport", 50)).put("eatRound", p.getBoolean("eatRound", true))
@@ -452,6 +479,15 @@ object Glucose {
                     if (start in 0..1439 && end in 0..1439 && start != end)
                         e.putInt("hoursStart_$key", start).putInt("hoursEnd_$key", end)
                 }
+            }
+        }
+        j.optJSONObject("look")?.let { u ->
+            val key = u.optString("key")
+            if (key in alarmKeys(c)) {
+                val all = try { JSONObject(prefs(c).getString("looks", "{}") ?: "{}") } catch (_: Exception) { JSONObject() }
+                val look = u.optJSONObject("look")
+                if (look == null) all.remove(key) else all.put(key, cleanLook(look))
+                e.putString("looks", all.toString())
             }
         }
         if (j.has("on")) { e.putBoolean("on", j.getBoolean("on")); if (!j.getBoolean("on")) e.putBoolean("episode", false) }
@@ -601,6 +637,17 @@ object Glucose {
         }
         if (async) Thread { try { play(c) } catch (_: Exception) {} }.start() else try { play(c) } catch (_: Exception) {}
     }
+    // Stop with its own quiet time (the alarm screen's snooze buttons): minutes until that alarm may ring again
+    @Synchronized fun snooze(c: Context, minutes: Int) {
+        val key = ringingKey(c); val own = ownNow(c); val now = System.currentTimeMillis(); val m = minutes.coerceIn(1, 720)
+        stop(c)
+        val e = prefs(c).edit()
+        if (own != null) e.putLong("cq_" + own.id, now + m * MIN)
+        else e.putLong(when (key) { "urgent" -> "urgentQuietUntil"; "low" -> "lowQuietUntil"; "nodata" -> "nodataQuietUntil"; "fall" -> "fallQuietUntil"; else -> "quietUntil" }, now + m * MIN)
+        e.apply()
+    }
+    // How each alarm's screen looks, designed in Gluco (Your alarm screens): key (high, low, urgent, nodata, fall, custom_<id>) -> look
+    fun look(c: Context, key: String): JSONObject? = try { JSONObject(prefs(c).getString("looks", "{}") ?: "{}").optJSONObject(key) } catch (_: Exception) { null }
     @Synchronized fun stop(c: Context, quiet: Boolean = true) {
         if (testKey != null && !alarming(c)) { finishTest(c); return }
         val e = prefs(c).edit().putBoolean("alarming", false).remove("silentNow")

@@ -37,6 +37,8 @@ class GlucoProvider : ContentProvider() {
 // everything about Gluco in one JSON: the engine's state, what it may do, the lock-screen notification, the always-on number
 object Gluco {
     fun state(c: android.content.Context): JSONObject = Glucose.state(c).put("perms", GlucoseHost.perms(c)).put("lock", GlucoseLive.status(c))
+        .put("forecast", Forecast.json(c) ?: JSONObject.NULL).put("forecastSet", Forecast.settings(c))
+        .put("location", JSONObject().put("allowed", Places.allowed(c)).put("background", Places.background(c)))
         .put("screenShare", Glucose.prefs(c).let { p -> val hook = p.getString("hook", ""); !hook.isNullOrEmpty() && p.getString("screenShareHook", "") == hook })
         .put("notificationShare", Glucose.prefs(c).let { p -> val hook = p.getString("hook", ""); !hook.isNullOrEmpty() && p.getString("notificationShareHook", "") == hook })
         .put("camapsScreen", CamapsScreen.state(c))

@@ -90,6 +90,23 @@ class MainActivity : Activity() {
             val err = CamapsPeer.finish(c, digits)
             runOnUiThread { say(err ?: "Connected to the spare phone"); web.evaluateJavascript("paint()", null) }
         }.start() }
+        // wake the spare phone: its screen turns on and CamAPS opens (if it isn't locked with a PIN)
+        @JavascriptInterface fun peerWake() { Thread {
+            val msg = try { when (CamapsPeer.sendNow(c, "wake")) { "opened" -> "The spare phone opened CamAPS"; "locked" -> "The spare phone is locked: unlock it once, then it starts by itself"; else -> "The spare phone got it" } }
+                catch (e: Exception) { CamapsPeer.failed(c, e); "Couldn't reach the spare phone: " + (e.message ?: "") }
+            say(msg)
+        }.start() }
+        // the full-screen graph: readings between two times (up to 14 days back)
+        @JavascriptInterface fun history(from: Double, to: Double): String =
+            org.json.JSONArray(GlucoHistory.read(c, from.toLong(), to.toLong()).map { org.json.JSONArray().put(it.first).put(it.second) }).toString()
+        // "Use where I am now" for an alarm that depends on the place
+        @JavascriptInterface fun here(): String = Places.json(c).toString()
+        // shows an alarm screen as designed (not saved yet), without sound
+        @JavascriptInterface fun previewLook(key: String, look: String) { runOnUiThread {
+            startActivity(Intent(c, io.github.albatrossassistent.app.AlarmActivity::class.java).putExtra("preview", true).putExtra("key", key).putExtra("look", look)
+                .putExtra("low", key == "low" || key == "urgent").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } }
+        @JavascriptInterface fun forecastSet(isf: Double, cr: Double) { Forecast.set(c, isf, cr) }
         @JavascriptInterface fun peerForget() { CamapsPeer.forget(c); runOnUiThread { web.evaluateJavascript("paint()", null) } }
         @JavascriptInterface fun peerRenew() { CamapsPeer.renew(c); runOnUiThread { web.evaluateJavascript("paint()", null) } }
         @JavascriptInterface fun adbWifi(on: Boolean) { val err = AdbWifi.set(c, on); runOnUiThread { if (err != null) say(err); web.evaluateJavascript("paint()", null) } }
