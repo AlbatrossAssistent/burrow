@@ -78,6 +78,21 @@ class MainActivity : Activity() {
         @JavascriptInterface fun captureChart() { runOnUiThread { CamapsScreen.arm(); web.evaluateJavascript("paint()", null) } }
         @JavascriptInterface fun chartImage() = CamapsScreen.preview()
         @JavascriptInterface fun camapsCompanion(on: Boolean) { CamapsScreen.companion(c, on) }
+        // phone to phone (CamapsPeer): the spare phone shows a QR code and 16 digits; the patient's phone scans and types them
+        @JavascriptInterface fun peerScan() { runOnUiThread {
+            try {
+                com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(c).startScan()
+                    .addOnSuccessListener { b -> if (CamapsPeer.scanned(c, b.rawValue ?: "")) { say("Scanned. Now type the 16 digits"); web.evaluateJavascript("paint()", null) } else say("That isn't the code from the spare phone") }
+                    .addOnFailureListener { say("Couldn't scan: " + (it.message ?: "")) }
+            } catch (e: Exception) { say("Couldn't scan: " + (e.message ?: "")) }
+        } }
+        @JavascriptInterface fun peerCode(digits: String) { Thread {
+            val err = CamapsPeer.finish(c, digits)
+            runOnUiThread { say(err ?: "Connected to the spare phone"); web.evaluateJavascript("paint()", null) }
+        }.start() }
+        @JavascriptInterface fun peerForget() { CamapsPeer.forget(c); runOnUiThread { web.evaluateJavascript("paint()", null) } }
+        @JavascriptInterface fun peerRenew() { CamapsPeer.renew(c); runOnUiThread { web.evaluateJavascript("paint()", null) } }
+        @JavascriptInterface fun adbWifi(on: Boolean) { val err = AdbWifi.set(c, on); runOnUiThread { if (err != null) say(err); web.evaluateJavascript("paint()", null) } }
         @JavascriptInterface fun camapsSignal(on: Boolean) { CamapsScreen.signal(c, on) }
         @JavascriptInterface fun camapsBlackout(on: Boolean) { CamapsScreen.blackout(c, on) }
         @JavascriptInterface fun clearChart() { runOnUiThread { CamapsScreen.clearChart(); web.evaluateJavascript("paint()", null) } }

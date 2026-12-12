@@ -68,50 +68,41 @@ class CamapsScreen : AccessibilityService() {
     // ---- two phones: the patient's phone says when CamAPS is open there, the spare phone then looks more often ----
     @Volatile private var enteringAt = -60_000L
     private fun entering() = SystemClock.elapsedRealtime() - enteringAt < 10_000L
-    private fun hook() = Glucose.prefs(this).getString("hook", "") ?: ""
-
     private var sigState = "closed"
     private var sigSentAt = 0L
     private var closedSince = 0L
+    // the patient's phone: tell the paired spare phone (CamapsPeer) what CamAPS is doing here
     private fun signalTick(visible: Boolean) {
         val p = getSharedPreferences(PREFS, MODE_PRIVATE)
-        if (p.getBoolean("companion", false) || !p.getBoolean("signal", true) || !hook().startsWith("https://")) return
+        if (p.getBoolean("companion", false) || !p.getBoolean("signal", true) || !CamapsPeer.paired(this)) return
         val now = SystemClock.elapsedRealtime()
         var state = if (!visible) "closed" else if (entering()) "entering" else "open"
         if (state == "closed") { if (closedSince == 0L) closedSince = now; if (now - closedSince < 5_000L) state = sigState } else closedSince = 0L
         if (state == sigState && (state == "closed" || now - sigSentAt < 15_000L)) return
         sigState = state; sigSentAt = now
-        val h = hook(); val at = System.currentTimeMillis()
-        Thread { try { CamapsSignal.send(h, state, at) } catch (_: Exception) { sigSentAt = 0 } }.start()
+        Thread { try { CamapsPeer.sendNow(this, state) } catch (e: Exception) { sigSentAt = 0; CamapsPeer.failed(this, e) } }.start()
     }
 
+    // the spare phone: what the patient's phone last said, and when
     @Volatile private var peerState = "closed"
     @Volatile private var peerSeenAt = -3_600_000L
-    private var peerData = ""
-    private var peerBusy = false
     private fun boosted() = peerState != "closed" && SystemClock.elapsedRealtime() - peerSeenAt < 45_000L
-    private val peerPoll = object : Runnable {
-        override fun run() {
-            try {
-                val p = getSharedPreferences(PREFS, MODE_PRIVATE)
-                if (p.getBoolean("companion", false) && hook().startsWith("https://") && !peerBusy) {
-                    peerBusy = true
-                    val h = hook()
-                    Thread {
-                        try {
-                            val got = CamapsSignal.fetch(h)
-                            if (got != null && got.first != peerData) {
-                                val before = peerState
-                                peerData = got.first; peerSeenAt = SystemClock.elapsedRealtime(); peerState = got.second.state
-                                // typing is over or CamAPS was closed: read once more after the pump has had a few seconds
-                                if (before != peerState && (before == "entering" || peerState == "closed"))
-                                    handler.postDelayed({ infoAt = 0; chartAt = 0 }, 6_000L)
-                            }
-                        } finally { peerBusy = false }
-                    }.start()
-                }
-            } finally { handler.postDelayed(this, 6_000L) }
-        }
+    private var peerServer: CamapsPeer.Server? = null
+    private fun peerListen() {
+        val on = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("companion", false)
+        if (on && peerServer == null) peerServer = CamapsPeer.Server(this) { state ->
+            if (state != "hello") {
+                val before = peerState
+                peerState = state; peerSeenAt = SystemClock.elapsedRealtime()
+                // typing is over or CamAPS was closed: read once more after the pump has had a few seconds
+                if (before != state && (before == "entering" || state == "closed"))
+                    handler.postDelayed({ infoAt = 0; chartAt = 0 }, 6_000L)
+            }
+        }.also { it.start() }
+        if (!on) { peerServer?.stop(); peerServer = null }
+    }
+    private val peerCheck = object : Runnable {
+        override fun run() { try { peerListen() } catch (_: RuntimeException) {} finally { handler.postDelayed(this, 10_000L) } }
     }
 
     // Companion phones only (opt-in): open the Information dialog every 5 min and the side menu every 15 min, read
@@ -288,8 +279,8 @@ class CamapsScreen : AccessibilityService() {
         super.onServiceConnected()
         handler.removeCallbacks(rescan)
         handler.post(rescan)
-        handler.removeCallbacks(peerPoll)
-        handler.post(peerPoll)
+        handler.removeCallbacks(peerCheck)
+        handler.post(peerCheck)
     }
     override fun onInterrupt() {}
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -397,7 +388,7 @@ class CamapsScreen : AccessibilityService() {
     }
 
     override fun onDestroy() {
-        handler.removeCallbacks(rescan); handler.removeCallbacks(peerPoll); clearChart()
+        handler.removeCallbacks(rescan); handler.removeCallbacks(peerCheck); peerServer?.stop(); clearChart()
         black?.let { try { getSystemService(WindowManager::class.java).removeView(it) } catch (_: RuntimeException) {} }; black = null
         super.onDestroy()
     }
@@ -469,7 +460,7 @@ class CamapsScreen : AccessibilityService() {
             return JSONObject().put("enabled", enabled(c)).put("inspected", p.getLong("inspected", 0)).put("readings", readings(p)).put("texts", texts(p))
                 .put("companion", p.getBoolean("companion", false)).put("blackout", p.getBoolean("blackout", false))
                 .put("wide", CamapsWide.state(c)).put("signal", p.getBoolean("signal", true))
-                .put("entries", CamapsEntries.state(c))
+                .put("entries", CamapsEntries.state(c)).put("peer", CamapsPeer.state(c, p.getBoolean("companion", false))).put("adbWifi", AdbWifi.state(c))
                 .put("notificationReadings", readings(notices)).put("notificationAt", notices.getLong("inspected", 0))
                 .put("canCapture", Build.VERSION.SDK_INT >= 34).put("capturedAt", capturedAt)
                 .put("chartStatus", if (expired) "Timed out waiting for CamAPS in landscape." else chartStatus)

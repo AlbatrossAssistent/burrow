@@ -115,6 +115,7 @@
 </style>
 <link rel="stylesheet" href="tap.css">
 <script src="tap.js"></script>
+<script src="qr.js"></script>
 </head>
 <body>
 <header>
@@ -366,8 +367,17 @@ function paint() {
     ${row("Background notifications", !p.notifaccess ? "Allow notification access to read CamAPS updates while the phone is locked." : S.camapsScreen?.notificationAt ? "Last CamAPS notification posted " + new Date(S.camapsScreen.notificationAt).toLocaleString() : "Listening for CamAPS notifications on this phone.", p.notifaccess ? "" : '<button class="btn" data-ask="notifaccess">Allow</button>')}
     ${S.camapsScreen?.enabled && S.camapsScreen.canCapture ? row("Landscape preview", esc(S.camapsScreen.chartStatus || "Capture the next visible CamAPS landscape window once. The image stays on this phone."), '<button class="btn" id="captureChart">Capture next view</button>') : ""}
     ${S.camapsScreen?.capturedAt ? '<img id="chartCapture" style="width:100%;height:auto" alt="CamAPS landscape window">' + row("Preview captured", new Date(S.camapsScreen.capturedAt).toLocaleString(), '<button class="btn" id="clearChart">Clear</button>') : ""}
-    ${S.camapsScreen?.enabled ? sw("camapsCompanion", S.camapsScreen.companion, "This phone is a CamAPS companion", "Gluco opens the CamAPS Information panel every 5 minutes and the menu every 15 minutes, reads them and closes them again, and turns CamAPS to its landscape graph every 30 seconds to read it. It presses nothing else. With this switch off (the patient\u2019s phone) it presses nothing at all and only reads the graph every 2 seconds for 3 minutes after you open it yourself. Keep CamAPS open on screen. Only for a companion phone, never the phone that runs the pump.") : ""}
-    ${S.camapsScreen?.enabled && !S.camapsScreen.companion ? sw("camapsSignal", S.camapsScreen.signal !== false, "Tell the spare phone while CamAPS is open", "This is the patient's phone: it only reads. While CamAPS is open here, and while a meal or bolus is typed, your spare (companion) phone looks at its CamAPS more often. Needs both phones on the same PC link.") : ""}
+    ${S.camapsScreen?.enabled ? sw("camapsCompanion", S.camapsScreen.companion, "This phone is a CamAPS companion", "Gluco opens the CamAPS Information panel every 5 minutes and the menu every 15 minutes, reads them and closes them again, and turns CamAPS to its landscape graph every 30 seconds to read it (faster while the patient\u2019s phone has CamAPS open). It presses nothing else. With this switch off (the patient\u2019s phone) it presses nothing at all. Keep CamAPS open on screen. Only for a companion phone, never the phone that runs the pump.") : ""}
+    ${(() => { const c = S.camapsScreen; if (!c?.enabled) return ""; const pe = c.peer || {};
+      if (c.companion) return row("Pair the patient's phone", pe.qr ? "On the patient's phone: Gluco → CamAPS readings → Scan the spare phone's code, then type the 16 digits. Both phones on the same Wi-Fi." + (pe.heardAt ? " Last heard from it " + ago(pe.heardAt) + "." : "") : "Connect this phone to Wi-Fi first.", pe.code ? '<button class="btn" id="peerRenew">New code</button>' : "")
+        + (pe.qr ? '<div style="text-align:center;padding:10px">' + qrSvg(pe.qr, {dark: "#000", light: "#fff"}).replace("<svg", '<svg style="width:220px;height:220px;background:#fff;padding:8px;border-radius:12px"') + '<div style="font:600 22px monospace;letter-spacing:1px;margin-top:8px">' + esc(pe.code) + '</div><small>The 16 digits are typed by hand and never in the QR code</small></div>' : "");
+      return pe.paired ? row("Spare phone connected", pe.error ? "Last try failed: " + esc(pe.error) : pe.sentAt ? "Told it " + ago(pe.sentAt) + "." : "", '<button class="btn" id="peerForget">Disconnect</button>')
+          + sw("camapsSignal", c.signal !== false, "Tell the spare phone while CamAPS is open", "This is the patient's phone: it only reads. While CamAPS is open here, and while a meal or bolus is typed, the spare phone looks at its CamAPS more often. Direct between the two phones, same Wi-Fi.")
+        : pe.pending ? row("Type the 16 digits", "Shown on the spare phone under its QR code.", '<input id="peerDigits" inputmode="numeric" maxlength="19" placeholder="0000 0000 0000 0000" style="width:11em"> <button class="btn solid" id="peerGo">Connect</button>')
+        : row("Spare phone", "Scan the QR code the spare phone shows (Gluco → CamAPS readings, with its companion switch on).", '<button class="btn solid" id="peerScan">Scan</button>'); })()}
+    ${(() => { const w = S.camapsScreen?.adbWifi; if (!w) return "";
+      return w.allowed ? sw("adbWifi", w.on, "Wireless debugging", w.developer ? "Lets a PC reach this phone over Wi-Fi with adb. Gluco switches it on or off for you; the phone must be on Wi-Fi." : "Developer options are off: Settings → About phone → tap Build number 7 times.")
+        : row("Wireless debugging", "Gluco can switch it on for you once a PC has allowed it (one time): adb shell pm grant io.github.albatrossassistent.gluco android.permission.WRITE_SECURE_SETTINGS", ""); })()}
     ${(() => { const e = S.camapsScreen?.entries; if (!e || !(e.sessions || []).length) return "";
       const t = ms => new Date(ms).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
       const name = {meal: "Meal", correction: "Correction", hypoTreatment: "Low treatment", slowMeal: "Long meal"};
@@ -470,6 +480,9 @@ function wire() {
   if ($("#notificationShare")) $("#notificationShare").onchange = e => G.shareNotifications(e.target.checked);
   if ($("#camapsCompanion")) $("#camapsCompanion").onchange = e => G.camapsCompanion(e.target.checked);
   if ($("#camapsSignal")) $("#camapsSignal").onchange = e => G.camapsSignal(e.target.checked);
+  if ($("#adbWifi")) $("#adbWifi").onchange = e => G.adbWifi(e.target.checked);
+  on("peerScan", () => G.peerScan()); on("peerForget", () => G.peerForget()); on("peerRenew", () => G.peerRenew());
+  on("peerGo", () => G.peerCode($("#peerDigits").value));
   if ($("#camapsBlackout")) $("#camapsBlackout").onchange = e => G.camapsBlackout(e.target.checked);
   on("captureChart", () => G.captureChart()); on("clearChart", () => G.clearChart());
   if ($("#chartCapture")) $("#chartCapture").src = "data:image/png;base64," + G.chartImage();
