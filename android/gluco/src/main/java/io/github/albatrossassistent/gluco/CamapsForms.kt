@@ -19,6 +19,13 @@ internal object CamapsForms {
     val keys = listOf("calculatorCarbsGrams", "calculatorTotalUnits", "bolusReviewUnits", "mealFormGrams",
         "mealOrSnackFormGrams", "hypoTreatmentFormGrams", "slowMealFormGrams", "boostSecondsSeen", "easeOffSecondsSeen")
 
+    /** Whether a meal, carbs or bolus screen is open (the patient is typing or checking numbers), even if no number could be read. */
+    fun entering(labels: List<FormLabel>): Boolean {
+        val words = labels.map { it.text }.toSet()
+        return "Gesamtmenge in Einheiten" in words || "Mahlzeitengröße" in words || "Mahlzeit eingeben" in words ||
+            ("Abgabe" in words && "Zurück" in words) || ("Mahlzeit" in words && "Bestätigen" in words && "Abbrechen" in words)
+    }
+
     fun read(labels: List<FormLabel>): Map<String, Double> {
         val words = labels.map { it.text }.toSet()
         val numbers = labels.filter { numeric.matches(it.text) }

@@ -57,8 +57,60 @@ class CamapsScreen : AccessibilityService() {
             } finally {
                 camapsShown = visible
                 blackout()
-                handler.postDelayed(this, if (visible || black != null) 2000L else 10000L)
+                // none of this may ever stop the loop
+                try { CamapsEntries.tick(this@CamapsScreen, System.currentTimeMillis()); signalTick(visible) } catch (_: RuntimeException) {}
+                // while numbers are being typed the screen is read twice a second
+                handler.postDelayed(this, if (entering()) 500L else if (visible || black != null) 2000L else 10000L)
             }
+        }
+    }
+
+    // ---- two phones: the patient's phone says when CamAPS is open there, the spare phone then looks more often ----
+    @Volatile private var enteringAt = -60_000L
+    private fun entering() = SystemClock.elapsedRealtime() - enteringAt < 10_000L
+    private fun hook() = Glucose.prefs(this).getString("hook", "") ?: ""
+
+    private var sigState = "closed"
+    private var sigSentAt = 0L
+    private var closedSince = 0L
+    private fun signalTick(visible: Boolean) {
+        val p = getSharedPreferences(PREFS, MODE_PRIVATE)
+        if (p.getBoolean("companion", false) || !p.getBoolean("signal", true) || !hook().startsWith("https://")) return
+        val now = SystemClock.elapsedRealtime()
+        var state = if (!visible) "closed" else if (entering()) "entering" else "open"
+        if (state == "closed") { if (closedSince == 0L) closedSince = now; if (now - closedSince < 5_000L) state = sigState } else closedSince = 0L
+        if (state == sigState && (state == "closed" || now - sigSentAt < 15_000L)) return
+        sigState = state; sigSentAt = now
+        val h = hook(); val at = System.currentTimeMillis()
+        Thread { try { CamapsSignal.send(h, state, at) } catch (_: Exception) { sigSentAt = 0 } }.start()
+    }
+
+    @Volatile private var peerState = "closed"
+    @Volatile private var peerSeenAt = -3_600_000L
+    private var peerData = ""
+    private var peerBusy = false
+    private fun boosted() = peerState != "closed" && SystemClock.elapsedRealtime() - peerSeenAt < 45_000L
+    private val peerPoll = object : Runnable {
+        override fun run() {
+            try {
+                val p = getSharedPreferences(PREFS, MODE_PRIVATE)
+                if (p.getBoolean("companion", false) && hook().startsWith("https://") && !peerBusy) {
+                    peerBusy = true
+                    val h = hook()
+                    Thread {
+                        try {
+                            val got = CamapsSignal.fetch(h)
+                            if (got != null && got.first != peerData) {
+                                val before = peerState
+                                peerData = got.first; peerSeenAt = SystemClock.elapsedRealtime(); peerState = got.second.state
+                                // typing is over or CamAPS was closed: read once more after the pump has had a few seconds
+                                if (before != peerState && (before == "entering" || peerState == "closed"))
+                                    handler.postDelayed({ infoAt = 0; chartAt = 0 }, 6_000L)
+                            }
+                        } finally { peerBusy = false }
+                    }.start()
+                }
+            } finally { handler.postDelayed(this, 6_000L) }
         }
     }
 
@@ -82,9 +134,9 @@ class CamapsScreen : AccessibilityService() {
         }
         // the graph every 30 s; the Information panel (5 min) and menu (15 min) go first when they are due
         val (open, close) = when {
-            now - infoAt >= 5 * 60_000L -> { infoAt = now; OPEN_INFO to CLOSE_INFO }
+            now - infoAt >= (if (!boosted()) 5 * 60_000L else if (peerState == "entering") 30_000L else 60_000L) -> { infoAt = now; OPEN_INFO to CLOSE_INFO }
             now - menuAt >= 15 * 60_000L -> { menuAt = now; OPEN_MENU to CLOSE_MENU }
-            Build.VERSION.SDK_INT >= 30 && now - chartAt >= 30_000L && now - infoAt >= 20_000L && now - menuAt >= 20_000L &&
+            Build.VERSION.SDK_INT >= 30 && now - chartAt >= (if (boosted()) 12_000L else 30_000L) && now - infoAt >= 12_000L && now - menuAt >= 12_000L &&
                 find(root, ROTATE) != null -> { chartAt = now; chartCycle(); return }
             else -> return
         }
@@ -236,6 +288,8 @@ class CamapsScreen : AccessibilityService() {
         super.onServiceConnected()
         handler.removeCallbacks(rescan)
         handler.post(rescan)
+        handler.removeCallbacks(peerPoll)
+        handler.post(peerPoll)
     }
     override fun onInterrupt() {}
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -286,6 +340,9 @@ class CamapsScreen : AccessibilityService() {
         val texts = CamapsInfo.texts(labels)
         val p = getSharedPreferences(PREFS, MODE_PRIVATE)
         val now = System.currentTimeMillis()
+        // meal and bolus screens: every change of a number is followed, so what was typed, corrected and added is known
+        if (CamapsForms.entering(labels) || found.keys.any { it in EntryLog.keys }) enteringAt = SystemClock.elapsedRealtime()
+        CamapsEntries.feed(this, now, found.filterKeys { it in EntryLog.keys }, found["lastBolusUnits"])
         val changed = (found.mapValues { it.value.toString() } + texts).filter { (key, value) ->
             p.getString(key, null) != value || now - p.getLong(key + "At", 0) !in 0L until 60_000L
         }
@@ -340,7 +397,7 @@ class CamapsScreen : AccessibilityService() {
     }
 
     override fun onDestroy() {
-        handler.removeCallbacks(rescan); clearChart()
+        handler.removeCallbacks(rescan); handler.removeCallbacks(peerPoll); clearChart()
         black?.let { try { getSystemService(WindowManager::class.java).removeView(it) } catch (_: RuntimeException) {} }; black = null
         super.onDestroy()
     }
@@ -353,6 +410,7 @@ class CamapsScreen : AccessibilityService() {
         private val CLOSE_MENU = setOf("geschlossene Optionen", "Close options", "Close navigation drawer")
         private val ROTATE = setOf("Bildschirm drehen", "Rotate screen", "Rotate")
         fun blackout(c: Context, on: Boolean) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("blackout", on).apply()
+        fun signal(c: Context, on: Boolean) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("signal", on).apply()
         fun companion(c: Context, on: Boolean) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("companion", on).apply()
         private const val NOTICES = "camaps_notification_fields"
         private const val DAY = 86_400_000L
@@ -410,7 +468,8 @@ class CamapsScreen : AccessibilityService() {
             val expired = armedUntil > 0 && armedUntil <= SystemClock.elapsedRealtime()
             return JSONObject().put("enabled", enabled(c)).put("inspected", p.getLong("inspected", 0)).put("readings", readings(p)).put("texts", texts(p))
                 .put("companion", p.getBoolean("companion", false)).put("blackout", p.getBoolean("blackout", false))
-                .put("wide", CamapsWide.state(c))
+                .put("wide", CamapsWide.state(c)).put("signal", p.getBoolean("signal", true))
+                .put("entries", CamapsEntries.state(c))
                 .put("notificationReadings", readings(notices)).put("notificationAt", notices.getLong("inspected", 0))
                 .put("canCapture", Build.VERSION.SDK_INT >= 34).put("capturedAt", capturedAt)
                 .put("chartStatus", if (expired) "Timed out waiting for CamAPS in landscape." else chartStatus)

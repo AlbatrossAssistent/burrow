@@ -43,7 +43,7 @@ internal object CamapsWide {
                 Thread {
                     val status = try {
                         val chart = CamapsChart.read(px, w, h, boxes, takenAt)
-                        if (chart == null) "This was not the CamAPS graph (${w}×$h, ${boxes.size} labels)." else { save(c, chart, takenAt); "Read the graph: ${chart.delivered.size} rate steps, ${chart.events.size} markers." }
+                        if (chart == null) "This was not the CamAPS graph (${w}×$h, ${boxes.size} labels)." else { save(c, chart, takenAt); CamapsEntries.confirmMarkers(c, chart.events); "Read the graph: ${chart.delivered.size} rate steps, ${chart.events.size} markers." }
                     } catch (e: RuntimeException) { "Could not read the graph: ${e.javaClass.simpleName}" }
                     main.post { done(status) }
                 }.start()

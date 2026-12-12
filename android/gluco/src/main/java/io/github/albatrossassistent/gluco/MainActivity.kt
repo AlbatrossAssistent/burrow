@@ -78,6 +78,7 @@ class MainActivity : Activity() {
         @JavascriptInterface fun captureChart() { runOnUiThread { CamapsScreen.arm(); web.evaluateJavascript("paint()", null) } }
         @JavascriptInterface fun chartImage() = CamapsScreen.preview()
         @JavascriptInterface fun camapsCompanion(on: Boolean) { CamapsScreen.companion(c, on) }
+        @JavascriptInterface fun camapsSignal(on: Boolean) { CamapsScreen.signal(c, on) }
         @JavascriptInterface fun camapsBlackout(on: Boolean) { CamapsScreen.blackout(c, on) }
         @JavascriptInterface fun clearChart() { runOnUiThread { CamapsScreen.clearChart(); web.evaluateJavascript("paint()", null) } }
         @JavascriptInterface fun shareScreen(on: Boolean) {

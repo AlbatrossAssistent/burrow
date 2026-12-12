@@ -35,6 +35,21 @@
       note: "Read from a picture of CamAPS's graph: solid line = insulin rate given/planned by the loop, dotted = usual basal. Not a dose log.",
     };
   }
+  // What the patient typed into CamAPS's meal and bolus screens on this phone (followed while typing, every change of a number)
+  function camapsEntries(e) {
+    if (!e || !(e.sessions || []).length) return undefined;
+    const kinds = { meal: "meal", correction: "correction", hypoTreatment: "carbs for a low", slowMeal: "long-lasting meal" };
+    return {
+      given_today: e.count ? { entries: e.count, units: Math.round(e.patientUnitsToday * 100) / 100, added_by_patient_over_camaps_suggestion: Math.round(e.addedByPatientToday * 20) / 20 } : "none",
+      entries_last_48h: e.sessions.map((s) => ({
+        at: hm(s.start), day: new Date(s.start).toDateString(), kind: kinds[s.kind] || s.kind, being_typed_now: s.typing || undefined,
+        carbs_g: s.carbs ?? undefined, carbs_first_typed_g: s.carbsFirst != null && s.carbsFirst !== s.carbs ? s.carbsFirst : undefined,
+        camaps_suggested_units: s.calculated ?? undefined, final_units: s.units ?? undefined, added_by_patient_units: s.addedByPatient ?? undefined,
+        times_a_number_was_changed: s.corrections, seen_as_given: s.confirmed,
+      })),
+      note: "Read from CamAPS's screens while the patient typed. 'Suggested' is the calculator's own number for the carbs shown; 'added' is what the patient changed on top. Entries not seen as given may have been cancelled.",
+    };
+  }
   function fromPhone(g) {
     const out = {
       source: g.via === "gluco" ? "Moonbase Gluco on this phone" : "the Moonbase app on this phone", unit_shown: (g.lock && g.lock.unit) === "mmol" ? "mmol/L" : "mg/dL",
@@ -44,6 +59,7 @@
       camaps_screen: observedFields(g.camapsScreen?.readings),
       camaps_screen_text: g.camapsScreen?.texts || undefined,
       camaps_graph: camapsGraph(g.camapsScreen?.wide),
+      camaps_entries: camapsEntries(g.camapsScreen?.entries),
       camaps_notifications: observedFields(g.camapsScreen?.notificationReadings, true),
       insulin_amounts_seen_in_notifications_last_6h: (g.insulin || []).map(([t, u]) => hm(t) + " " + u + " U").join(", ") || "none seen",
       alarm: { on: !!g.on, ringing: !!g.alarming, ringing_kind: g.alarming ? (g.kind === "low" && g.urgentNow ? "urgent low" : g.kind) : null, ring_through_do_not_disturb: g.dnd !== false,
