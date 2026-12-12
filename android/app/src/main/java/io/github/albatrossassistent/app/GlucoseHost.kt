@@ -11,6 +11,8 @@ object GlucoseHost {
     // The standalone Gluco app owns the on-phone therapy observations.
     fun observeNotification(c: Context, pkg: String, postedAt: Long, rows: () -> List<String>): Map<String, Double> = emptyMap()
     fun active(c: Context) = !GlucoLink.ready(c)
+    // values from CamAPS FX's own screens: only Albatross Gluco reads them
+    fun camaps(c: Context, key: String): Double? = null
     fun openIntent(c: Context): Intent = Intent(c, MainActivity::class.java)
     fun note(c: Context, title: String, text: String, id: Int) = Actions.notify(c, title, text, id)
     fun changed(c: Context, preview: Boolean = false) {}

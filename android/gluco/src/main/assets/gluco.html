@@ -37,6 +37,7 @@
   .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 8px; font-size: 12px; color: var(--muted); }
   .legend i { display: inline-block; width: 16px; height: 0; border-top: 2px solid var(--fg); vertical-align: middle; margin-right: 6px; }
   .legend i.f { border-top-style: dashed; opacity: .7; } .legend i.p { border-color: #0A84FF; }
+  .legend i.m, .legend i.l { width: 14px; height: 8px; border: 0; border-radius: 3px; background: #FF9F0A; } .legend i.l { background: #0A84FF; }
   .legend i.u { width: 0; height: 0; border: 5px solid transparent; border-bottom: 8px solid #FF9F0A; border-top: 0; }
   .stop { margin-top: 20px; width: 100%; height: 52px; border: 0; border-radius: 14px; background: var(--red); color: #fff; font: inherit; font-size: 16px; font-weight: 600; animation: pulse 1s ease-in-out infinite alternate; }
   @keyframes pulse { to { opacity: .75; } }
@@ -173,28 +174,68 @@ function bolusSummary() {
   return items.filter(([,o]) => Number.isFinite(o.value) && Number.isFinite(o.seenAt)).map(([label,o]) =>
     `<div class="fc">${label}: <b>${esc(o.value)} U</b> · seen ${esc(new Date(o.seenAt).toLocaleString())}</div>`).join("");
 }
+const evName = { meal: "Meal", correction: "Correction", hypoTreatment: "Sugar", slowMeal: "Slow carbs" };
+const hhmm = (ms) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const u2 = (x) => (Math.round(Math.abs(x) * 100) / 100).toString();
+// where CamAPS added or took away insulin (Gluco reads the two basal lines of its graph), with the glucose beside it
+function basalText(c) {
+  const g = c.glucoseStart != null ? fmt(c.glucoseStart) + " " + unit() + (c.trend > 0 ? " and rising" : c.trend < 0 ? " and falling" : ", steady") : "";
+  const what = c.kind === "off" ? "Stopped the insulin" : c.kind === "less" ? "Took " + u2(c.extra) + " U away" : "Added " + u2(c.extra) + " U";
+  return what + (g ? " · glucose " + g : "");
+}
+function basalBlock() {
+  const b = S.camapsScreen?.wide?.basal; if (!b?.changes?.length) return "";
+  const list = b.changes.filter((c) => c.end > S.now - 3 * 3600e3).slice(-6).reverse();
+  if (!list.length) return "";
+  return `<div class="fc">Insulin CamAPS changed on its own, last 3 h: <b>+${u2(b.added3h)} U</b> added, <b>−${u2(b.removed3h)} U</b> taken away</div>`
+    + list.map((c) => `<div class="fc" style="margin-top:4px"><b>${hhmm(c.start)}–${hhmm(c.end)}</b> ${esc(basalText(c))}</div>`).join("")
+    + `<div class="fc" style="font-size:12px">CamAPS does not say why. The glucose is only what it was at the time.</div>`;
+}
 function chart(rs, r) {
   const pts = rs.filter(([t]) => S.now - t < 3 * 3600e3); if (pts.length < 2) return "";
-  const doses = (S.insulin || []).filter(([t]) => t >= S.now - 3 * 3600e3 && t <= S.now);
-  const W = Math.max(280, document.body.clientWidth - 44), Hh = 260, padL = 30, padR = 6, padB = 22, padT = doses.length ? 32 : 8;
   const t0 = S.now - 3 * 3600e3, t1 = S.now, last = rs[rs.length - 1];
+  const wide = S.camapsScreen?.wide;
+  const events = (wide?.events || []).filter((e) => e.at >= t0 && e.at <= t1);
+  const changes = (wide?.basal?.changes || []).filter((c) => c.end > t0 && c.start < t1);
+  // doses from notifications that CamAPS's own graph already shows are not drawn twice
+  const doses = (S.insulin || []).filter(([t]) => t >= t0 && t <= t1 && !events.some((e) => e.units != null && Math.abs(e.at - t) < 4 * 60000));
+  const W = Math.max(280, document.body.clientWidth - 44), Hh = 280, padL = 30, padR = 6, padB = 22, padT = events.length || doses.length ? 44 : 10;
+  const lane = changes.length ? 16 : 0, base = Hh - padB - lane;
   const vals = [...pts.map((p) => p[1]), r.under, r.high];
   const lo = Math.max(30, Math.min(...vals) - 15), hi = Math.min(420, Math.max(...vals) + 15);
-  const x = (t) => padL + ((t - t0) / (t1 - t0)) * (W - padL - padR), y = (v) => padT + (1 - (Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo)) * (Hh - padT - padB);
+  const x = (t) => padL + ((Math.min(t1, Math.max(t0, t)) - t0) / (t1 - t0)) * (W - padL - padR), y = (v) => padT + (1 - (Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo)) * (base - padT - 4);
   const path = (a) => a.map(([t, v], i) => (i ? "L" : "M") + x(t).toFixed(1) + " " + y(v).toFixed(1)).join(" ");
-  const grid = [r.under, r.high].map((v) => `<line x1="${padL}" x2="${W - padR}" y1="${y(v)}" y2="${y(v)}" stroke="currentColor" stroke-opacity=".18" stroke-dasharray="3 4"/><text x="${padL - 6}" y="${y(v) + 4}" text-anchor="end">${fmt(v)}</text>`).join("");
+  const grid = [[r.under, "low"], [r.high, "high"]].map(([v, n]) => `<line x1="${padL}" x2="${W - padR}" y1="${y(v)}" y2="${y(v)}" stroke="currentColor" stroke-opacity=".18" stroke-dasharray="3 4"/><text x="${padL - 6}" y="${y(v) + 4}" text-anchor="end">${fmt(v)}</text><text x="${W - padR}" y="${y(v) - 3}" text-anchor="end" opacity=".7">${n}</text>`).join("");
   const hours = [3, 2, 1].map((h) => { const t = S.now - h * 3600e3; return `<text x="${x(t)}" y="${Hh - 4}" text-anchor="${h === 3 ? "start" : "middle"}">-${h} h</text>`; }).join("")
     + `<text x="${W - padR}" y="${Hh - 4}" text-anchor="end">now</text>`;
-  const marks = doses.map(([t, u]) => {
-    const X = x(t).toFixed(1), labelX = Math.max(padL, Math.min(W - 22, x(t)));
-    return `<path d="M${X} 26 l4 -7 h-8 z" fill="#FF9F0A"/><text x="${labelX}" y="15" text-anchor="middle">${esc(u)} U</text>`;
+  // labels over the line: what was given (CamAPS's own graph), staggered in two rows so they don't overlap
+  const tags = [...events.map((e) => ({ t: e.at, text: [evName[e.kind] || e.kind, e.grams != null ? e.grams + " g" : "", e.units != null ? e.units + " U" : ""].filter(Boolean).join(" ") + (e.kind === "slowMeal" && e.ongoing ? "…" : ""), col: e.kind === "hypoTreatment" ? "#30D158" : "#FF9F0A" })),
+    ...doses.map(([t, u]) => ({ t, text: u + " U", col: "#FF9F0A" }))].sort((a, b) => a.t - b.t);
+  let edge = [-1e9, -1e9];
+  const marks = tags.map((m) => {
+    const X = x(m.t), w = m.text.length * 6.2 + 4, lx = Math.max(padL + w / 2, Math.min(W - w / 2 - 2, X));
+    const row = lx - w / 2 > edge[0] ? 0 : lx - w / 2 > edge[1] ? 1 : 0; edge[row] = lx + w / 2;
+    const ty = 12 + row * 13;
+    return `<line x1="${X.toFixed(1)}" x2="${X.toFixed(1)}" y1="${ty + 3}" y2="${base}" stroke="${m.col}" stroke-opacity=".35"/><path d="M${X.toFixed(1)} ${padT - 1} l4 -7 h-8 z" fill="${m.col}"/><text x="${lx.toFixed(1)}" y="${ty}" text-anchor="middle" style="fill:var(--fg)">${esc(m.text)}</text>`;
   }).join("");
-  const svg = `<svg viewBox="0 0 ${W} ${Hh}" width="${W}" height="${Hh}">${grid}${hours}${marks}
-    <path d="${path(pts)}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+  // the lane under the line: insulin added (orange), taken away or stopped (blue)
+  const bands = changes.map((c) => {
+    const a = x(c.start), b = x(c.end), w = Math.max(2, b - a), col = c.kind === "more" ? "#FF9F0A" : "#0A84FF";
+    const label = c.kind === "off" ? "off" : (c.kind === "more" ? "+" : "−") + u2(c.extra);
+    return `<rect x="${a.toFixed(1)}" y="${base + 3}" width="${w.toFixed(1)}" height="${lane - 5}" rx="3" fill="${col}" fill-opacity=".85"><title>${esc(basalText(c))}</title></rect>`
+      + (w >= label.length * 6 + 4 ? `<text x="${(a + w / 2).toFixed(1)}" y="${base + lane - 4}" text-anchor="middle" style="fill:#000;font-size:10px">${label}</text>` : "");
+  }).join("");
+  // highest and lowest value on the line, and the newest one
+  const hiP = pts.reduce((m, q) => (q[1] > m[1] ? q : m)), loP = pts.reduce((m, q) => (q[1] < m[1] ? q : m));
+  const tag = (q, up) => `<text x="${Math.max(padL + 12, Math.min(W - 14, x(q[0]))).toFixed(1)}" y="${(y(q[1]) + (up ? -7 : 14)).toFixed(1)}" text-anchor="middle" style="fill:var(--fg);font-size:10px">${fmt(q[1])}</text>`;
+  const peaks = (hiP[1] - loP[1] >= 25 ? tag(hiP, true) + tag(loP, false) : "");
+  const svg = `<svg viewBox="0 0 ${W} ${Hh}" width="${W}" height="${Hh}">${grid}${hours}${bands}${marks}
+    <path d="${path(pts)}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>${peaks}
     <circle cx="${x(last[0])}" cy="${y(last[1])}" r="4" fill="currentColor"/></svg>`;
   const iob = onBoard(S.insulin || [], S.now);
   const ins = iob >= 0.1 ? `<div class="fc">Active insulin estimated from notifications: <b>${iob.toFixed(1)} U</b></div>` : "";
-  return `<div class="chart">${svg}</div>${ins}${doses.length ? '<div class="legend"><span><i class="u"></i>Insulin given (CamAPS FX)</span></div>' : ""}`;
+  const key = [(events.length || doses.length) ? '<span><i class="u"></i>Given</span>' : "", changes.some((c) => c.kind === "more") ? '<span><i class="m"></i>CamAPS added insulin</span>' : "", changes.some((c) => c.kind !== "more") ? '<span><i class="l"></i>CamAPS took insulin away</span>' : ""].join("");
+  return `<div class="chart">${svg}</div>${ins}${key ? `<div class="legend">${key}</div>` : ""}${basalBlock()}`;
 }
 const sw = (id, on, label, sub = "") => `<div class="row"><div>${label}${sub ? `<small>${sub}</small>` : ""}</div><label class="sw"><input type="checkbox" id="${id}"${on ? " checked" : ""}><i></i></label></div>`;
 const seg = (id, val, opts) => `<div class="seg" id="${id}">${opts.map(([v, l]) => `<button type="button" data-v="${v}" aria-pressed="${v === val}">${l}</button>`).join("")}</div>`;
@@ -242,20 +283,63 @@ function eatShow() {
   const v = +($("#eatNow") || {}).value, opts = eatOpts(), g = eatCalc(v, opts);
   o.innerHTML = !(v > 0) ? "Type in a glucose value" : g == null ? `No sugar needed: ${v} is at or above ${opts.target}` : `Eat <b>${gTxt(g)}</b> of sugar${opts.sport ? " (with the sports extra)" : ""}`;
 }
-// your own alarms: under or over a level, for some minutes, with their own sound (Glucose.kt owns()); the list goes back whole
+// your own alarms (Glucose.kt owns()): the kinds, what each one asks for, and how it reads in the list
+const OWN_KINDS = [
+  ["level", "Glucose under or over a level", "Glucose"],
+  ["fall", "Falling quickly", "Glucose"], ["rise", "Rising quickly", "Glucose"],
+  ["predict", "Heading for a low", "Glucose"], ["flat", "Reading stuck (same value)", "Glucose"],
+  ["basalcut", "CamAPS held back insulin", "Insulin"], ["basalboost", "CamAPS added insulin", "Insulin"], ["dayins", "A lot of insulin today", "Insulin"],
+  ["reservoir", "Pump reservoir low", "Pump and sensor"], ["battery", "Pump battery low", "Pump and sensor"],
+  ["sensor", "Sensor ends soon", "Pump and sensor"], ["pump", "No contact with the pump", "Pump and sensor"]];
+const ownKind = (o) => o.kind || (o.fallRate > 0 ? "fall" : "level");
+function ownDesc(o) {
+  const k = ownKind(o), v = o.value;
+  return k === "fall" ? `Falling at least ${o.fallRate} mg/dL a minute` : k === "rise" ? `Rising at least ${v} mg/dL a minute`
+    : k === "predict" ? `Heading under ${fmt(o.level)} ${unit()} within ${spLabel(o.min)}` : k === "flat" ? `Same value for ${spLabel(o.min)}`
+    : k === "basalcut" ? `CamAPS held back insulin for ${spLabel(o.min)}` : k === "basalboost" ? `CamAPS added insulin for ${spLabel(o.min)}`
+    : k === "dayins" ? `Insulin today over ${v} U` : k === "reservoir" ? `Reservoir under ${v} U` : k === "battery" ? `Pump battery under ${v} %`
+    : k === "sensor" ? `Sensor ends in under ${v} h` : k === "pump" ? `No pump contact for ${spLabel(v)}`
+    : `${o.below ? "Under" : "Over"} ${fmt(o.level)} ${unit()}${o.min ? " for " + spLabel(o.min) : ", at once"}`;
+}
+// the part of the new-alarm form that belongs to one kind; ownBuild() reads it back
+const ownFields = () => `
+      <div data-k="level">Glucose is <select id="ownBelow" class="snd"><option value="1">under</option><option value="0">over</option></select> ${lvN("ownLevel", 100, 40, 400, 5)} mg/dL for ${lvN("ownMin", 0, 0, 240, 5)} min <small style="display:inline;color:var(--muted)">(0 = at once)</small></div>
+      <div data-k="fall" hidden>Falling at least ${lvN("ownFall", 2, 1, 5)} mg/dL a minute</div>
+      <div data-k="rise" hidden>Rising at least ${lvN("ownRise", 2, 1, 5)} mg/dL a minute</div>
+      <div data-k="predict" hidden>Heading under ${lvN("ownPLevel", 70, 40, 200, 5)} mg/dL within ${lvN("ownPMin", 30, 10, 120, 5)} min <small style="display:inline;color:var(--muted)">(from how fast it moves now)</small></div>
+      <div data-k="flat" hidden>The reading has not changed for ${lvN("ownFlat", 60, 30, 240, 15)} min <small style="display:inline;color:var(--muted)">(a stuck sensor)</small></div>
+      <div data-k="basalcut" hidden>CamAPS has held back or stopped insulin for ${lvN("ownCut", 60, 15, 240, 15)} min</div>
+      <div data-k="basalboost" hidden>CamAPS has added insulin for ${lvN("ownBoost", 60, 15, 240, 15)} min</div>
+      <div data-k="dayins" hidden>Insulin today is over ${lvN("ownDay", 60, 5, 500, 5)} U</div>
+      <div data-k="reservoir" hidden>Pump reservoir under ${lvN("ownRes", 30, 5, 300, 5)} U</div>
+      <div data-k="battery" hidden>Pump battery under ${lvN("ownBat", 20, 5, 90, 5)} %</div>
+      <div data-k="sensor" hidden>Sensor session ends in under ${lvN("ownSens", 12, 1, 240, 1)} h</div>
+      <div data-k="pump" hidden>No contact with the pump for ${lvN("ownPump", 30, 10, 720, 10)} min</div>`;
+function ownBuild() {
+  const k = $("#ownKind").value, n = (id) => +$("#" + id).value, o = { kind: k, level: 100, min: 0, below: false, fallRate: 0, value: 0 };
+  if (k === "level") { o.below = $("#ownBelow").value === "1"; o.level = n("ownLevel"); o.min = n("ownMin") || 0; }
+  else if (k === "fall") o.fallRate = n("ownFall");
+  else if (k === "rise") o.value = n("ownRise");
+  else if (k === "predict") { o.level = n("ownPLevel"); o.min = n("ownPMin"); }
+  else if (k === "flat") o.min = n("ownFlat");
+  else if (k === "basalcut") o.min = n("ownCut");
+  else if (k === "basalboost") o.min = n("ownBoost");
+  else o.value = n({ dayins: "ownDay", reservoir: "ownRes", battery: "ownBat", sensor: "ownSens", pump: "ownPump" }[k]);
+  return o;
+}
 function ownList() {
   const l = S.custom || [], sn = S.sounds || {};
   return l.map((o) => row(esc(o.name) + (S.customNow === o.id ? ' <span class="own-on">· ringing</span>' : ""),
-      `${o.below ? "Under" : "Over"} ${fmt(o.level)} ${unit()}${o.min ? " for " + spLabel(o.min) : ", at once"} · ${esc(sn[o.sound] || o.sound)}`,
+      `${ownDesc(o)} · ${o.popup ? "pop-up" : esc(sn[o.sound] || o.sound)}${o.quiet ? " · quiet " + spLabel(o.quiet) + " after Stop" : ""}`,
       `<label class="sw"><input type="checkbox" data-own-on="${esc(o.id)}"${o.on !== false ? " checked" : ""}><i></i></label><button class="btn" data-own-del="${esc(o.id)}" aria-label="Delete">✕</button>`)).join("")
-    + (l.length >= 10 ? row("10 alarms at most", "Delete one to add another") : `
+    + (l.length >= 20 ? row("20 alarms at most", "Delete one to add another") : `
     <div class="row col lv" id="ownDraft">
       <div>New alarm <input class="lvn" id="ownName" placeholder="Name, e.g. Before bed" maxlength="40" style="width:13em;text-align:left;padding:4px 8px"></div>
-      <div>When it is <select id="ownBelow" class="snd"><option value="1">under</option><option value="0">over</option><option value="fall">falling at least</option></select><span id="ownThreshold"> ${lvN("ownLevel", 100, 40, 400, 5)} mg/dL</span><span id="ownSpeed" hidden>${lvN("ownRate", 2, 1, 5, 1)} mg/dL/min</span></div>
-      <div id="ownDuration">for ${lvN("ownMin", 0, 0, 240, 5)} min <small style="display:inline;color:var(--muted)">(0 = at once)</small></div>
+      <div>Alarm for <select id="ownKind" class="snd">${["Glucose", "Insulin", "Pump and sensor"].map((g) => `<optgroup label="${g}">${OWN_KINDS.filter((k) => k[2] === g).map((k) => `<option value="${k[0]}">${k[1]}</option>`).join("")}</optgroup>`).join("")}</select></div>${ownFields()}
       <div>Show <select id="ownDisplay" class="snd"><option value="screen">Full alarm screen</option><option value="popup">Pop-up notification</option></select></div>
       <div id="ownAppearance">Screen <select id="ownScreen" class="snd"><option value="standard">Standard</option><option value="blue">Steady blue</option><option value="dark">Steady dark</option></select></div>
       <div id="ownTone">Sound ${sndPick("ownSound", "trill")}</div>
+      <div>Quiet after Stop ${lvN("ownQuiet", 0, 0, 720, 15)} min <small style="display:inline;color:var(--muted)">(0 = the usual ${S.quiet || 60} min)</small></div>
       <div>Message <input id="ownMessage" class="lvn" maxlength="160" placeholder="Optional" style="width:14em;text-align:left"></div>
       <div class="lvb"><button class="btn solid" id="ownAdd">Add alarm</button></div>
     </div>`);
@@ -537,18 +621,15 @@ function wire() {
   const owns = () => (S.custom || []).map((o) => ({ ...o }));
   const draft = $("#ownDraft");
   if (draft) draft.oninput = () => { draft.dataset.edited = "1"; };
-  const condition = $("#ownBelow"), display = $("#ownDisplay");
-  if (condition) condition.onchange = () => {
-    const fall = condition.value === "fall";
-    $("#ownSpeed").hidden = !fall;
-    $("#ownDuration").hidden = $("#ownThreshold").hidden = fall;
-  };
+  const condition = $("#ownKind"), display = $("#ownDisplay");
+  if (condition) condition.onchange = () => document.querySelectorAll("#ownDraft [data-k]").forEach((d) => (d.hidden = d.dataset.k !== condition.value));
   if (display) display.onchange = () => { $("#ownAppearance").hidden = $("#ownTone").hidden = display.value === "popup"; };
   on("ownAdd", () => {
-    const name = ($("#ownName").value || "").trim() || "My alarm", level = +$("#ownLevel").value, min = +$("#ownMin").value || 0;
-    if (!(level >= 40 && level <= 400)) { $("#ownLevel").focus(); return; }
+    const o = ownBuild(), label = (OWN_KINDS.find((k) => k[0] === o.kind) || [])[1];
+    const name = ($("#ownName").value || "").trim() || label || "My alarm";
+    if (!(o.level >= 40 && o.level <= 400)) { $("#ownLevel").focus(); return; }
     delete draft.dataset.edited;
-    set({ custom: [...owns(), { id: Math.random().toString(36).slice(2, 10), name, screen: $("#ownScreen").value, message: $("#ownMessage").value, popup: display.value === "popup", fallRate: condition.value === "fall" ? +$("#ownRate").value : 0, below: $("#ownBelow").value === "1", level, min, sound: $("#ownSound").value, on: true }] });
+    set({ custom: [...owns(), { ...o, id: Math.random().toString(36).slice(2, 10), name, screen: $("#ownScreen").value, message: $("#ownMessage").value, popup: display.value === "popup", quiet: +$("#ownQuiet").value || 0, sound: $("#ownSound").value, on: true }] });
   });
   document.querySelectorAll("[data-own-on]").forEach((e) => (e.onchange = () => set({ custom: owns().map((o) => (o.id === e.dataset.ownOn ? { ...o, on: e.checked } : o)) })));
   document.querySelectorAll("[data-own-del]").forEach((b) => (b.onclick = () => set({ custom: owns().filter((o) => o.id !== b.dataset.ownDel) })));

@@ -68,14 +68,28 @@ internal object CamapsWide {
                 o.getLong("at") !in chart.from..chart.to
         }
         val events = (kept + chart.events.map(::ev)).sortedBy { it.getLong("at") }
-        p.edit().putString("chart", json.toString()).putString("events", JSONArray(events).toString()).apply()
+        // where CamAPS added or took away insulin, with the glucose beside it (see CamapsBasal)
+        val changes = CamapsBasal.analyze(chart.delivered, chart.usual, io.github.albatrossassistent.app.Glucose.readings(c), takenAt)
+        val basal = JSONArray(CamapsBasal.merge(changes(c), changes, chart.from, chart.to, takenAt, KEEP).map(CamapsBasal::toJson))
+        p.edit().putString("chart", json.toString()).putString("events", JSONArray(events).toString()).putString("basal", basal.toString()).apply()
+    }
+
+    /** the stored changes of the insulin rate, newest last */
+    fun changes(c: Context): List<CamapsBasal.Change> {
+        val a = runCatching { JSONArray(c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("basal", "[]")) }.getOrDefault(JSONArray())
+        return (0 until a.length()).mapNotNull { runCatching { CamapsBasal.fromJson(a.getJSONObject(it)) }.getOrNull() }
     }
 
     fun state(c: Context): JSONObject {
         val p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val chart = runCatching { JSONObject(p.getString("chart", null) ?: return@runCatching null) }.getOrNull()
         val events = runCatching { JSONArray(p.getString("events", "[]")) }.getOrDefault(JSONArray())
-        return JSONObject().put("chart", chart ?: JSONObject.NULL).put("events", events)
+        val now = System.currentTimeMillis(); val list = changes(c)
+        val day = CamapsBasal.totals(list, now - 24 * 3_600_000L, now); val three = CamapsBasal.totals(list, now - 3 * 3_600_000L, now)
+        val basal = JSONObject().put("changes", JSONArray(list.map(CamapsBasal::toJson)))
+            .put("added3h", Math.round(three.first * 100) / 100.0).put("removed3h", Math.round(three.second * 100) / 100.0)
+            .put("added24h", Math.round(day.first * 100) / 100.0).put("removed24h", Math.round(day.second * 100) / 100.0)
+        return JSONObject().put("chart", chart ?: JSONObject.NULL).put("events", events).put("basal", basal)
             .put("status", p.getString("status", "")).put("statusAt", p.getLong("statusAt", 0))
     }
 

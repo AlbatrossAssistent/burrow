@@ -32,6 +32,11 @@
       basal_planned_ahead: c ? c.delivered.filter((s) => s.planned).map(span).join(", ") || "none shown" : undefined,
       usual_basal: c ? c.usual.map(span).join(", ") : undefined,
       markers_last_48h: (w.events || []).map((e) => ({ at: hm(e.at), day: new Date(e.at).toDateString(), kind: kinds[e.kind] || e.kind, units: e.units ?? undefined, grams: e.grams ?? undefined, until: e.until ? hm(e.until) : undefined, still_covering: e.ongoing || undefined })),
+      loop_changes_to_insulin: (w.basal?.changes || []).length ? {
+        added_last_3h_units: w.basal.added3h, taken_away_last_3h_units: w.basal.removed3h, added_last_24h_units: w.basal.added24h, taken_away_last_24h_units: w.basal.removed24h,
+        changes: w.basal.changes.slice(-12).map((x) => ({ from: hm(x.start), to: hm(x.end), what: x.kind === "more" ? "added insulin" : x.kind === "less" ? "took insulin away" : "stopped insulin", extra_units: x.extra, glucose_at_start_mg_dl: x.glucoseStart ?? undefined, glucose_at_end_mg_dl: x.glucoseEnd ?? undefined, glucose_was: x.trend > 0 ? "rising" : x.trend < 0 ? "falling" : "steady" })),
+        note: "Basal rate above the usual rate = the loop added insulin, below = it took some away, zero = stopped. CamAPS does not say why; the glucose is only what it was at that time.",
+      } : undefined,
       note: "Read from a picture of CamAPS's graph: solid line = insulin rate given/planned by the loop, dotted = usual basal. Not a dose log.",
     };
   }

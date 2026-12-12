@@ -274,20 +274,29 @@ object Glucose {
     // Alarms the user adds (Gluco → Your own alarms): a name, under or over a level, for some minutes (0 = at once), with its own sound.
     // They ring like the others (full screen, every few minutes, through silent mode) and stop by themselves when the value is back;
     // after Stop that alarm is quiet for the quiet time. Kept in prefs as "custom" (a JSON list, at most 10).
+    // kind: level (under/over a level, for min minutes), fall, rise (value mg/dL a minute), predict (heading under level within min minutes),
+    // flat (no change for min minutes: a stuck sensor), and from CamAPS FX's own data: reservoir (under value U), battery (pump under value %),
+    // sensor (session ends in under value hours), pump (no pump contact for value minutes), dayins (insulin today over value U),
+    // basalcut / basalboost (CamAPS has held back / added insulin for min minutes). quiet: minutes quiet after Stop (0 = the general time).
     data class Own(val id: String, val name: String, val below: Boolean, val level: Int, val min: Int,
-                   val sound: String, val on: Boolean, val fallRate: Int, val popup: Boolean, val message: String, val screen: String)
+                   val sound: String, val on: Boolean, val fallRate: Int, val popup: Boolean, val message: String, val screen: String,
+                   val kind: String = if (fallRate > 0) "fall" else "level", val value: Double = 0.0, val quiet: Int = 0)
+    val OWN_KINDS = listOf("level", "fall", "rise", "predict", "flat", "reservoir", "battery", "sensor", "pump", "dayins", "basalcut", "basalboost")
+    private val DURATION_KINDS = setOf("level", "flat", "basalcut", "basalboost")
     private fun readOwn(o: JSONObject, id: String) = Own(id, o.optString("name", "My alarm").trim().ifEmpty { "My alarm" }.take(40),
         o.optBoolean("below"), o.optInt("level", 100).coerceIn(40, 400), o.optInt("min", 0).coerceIn(0, 240),
         o.optString("sound").takeIf { it in SOUNDS } ?: "trill", o.optBoolean("on", true),
         o.optInt("fallRate").coerceIn(0, 5), o.optBoolean("popup"), o.optString("message").trim().take(160),
-        o.optString("screen").takeIf { it == "blue" || it == "dark" } ?: "standard")
+        o.optString("screen").takeIf { it == "blue" || it == "dark" } ?: "standard",
+        o.optString("kind").takeIf { it in OWN_KINDS } ?: if (o.optInt("fallRate") > 0) "fall" else "level",
+        o.optDouble("value", 0.0).let { if (it.isNaN()) 0.0 else it }.coerceIn(0.0, 5000.0), o.optInt("quiet", 0).coerceIn(0, 720))
     fun owns(c: Context): List<Own> = try {
         val a = JSONArray(prefs(c).getString("custom", "[]"))
         (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { readOwn(it, it.optString("id")) }.filter { it.id.isNotEmpty() }
     } catch (_: Exception) { emptyList() }
     private fun ownsJson(l: List<Own>) = JSONArray(l.map { JSONObject().put("id", it.id).put("name", it.name).put("below", it.below)
         .put("level", it.level).put("min", it.min).put("sound", it.sound).put("on", it.on).put("fallRate", it.fallRate)
-        .put("popup", it.popup).put("message", it.message).put("screen", it.screen) })
+        .put("popup", it.popup).put("message", it.message).put("screen", it.screen).put("kind", it.kind).put("value", it.value).put("quiet", it.quiet) })
     // the own alarm that rings now (or null)
     fun ownNow(c: Context): Own? { val id = prefs(c).getString("customId", "") ?: ""; return if (id.isEmpty()) null else owns(c).find { it.id == id } }
     // since when the readings have been under (or over) a level without a break
@@ -302,8 +311,8 @@ object Glucose {
         val p = prefs(c)
         for (o in owns(c)) {
             if (!o.on || !allowed(c, "custom_" + o.id, now)) continue
-            val s = ownSince(o, l) ?: continue
-            if ((o.fallRate == 0 && now - s < o.min * MIN) || now < p.getLong("cq_" + o.id, 0)) continue
+            val s = ownSince(c, o, l) ?: continue
+            if ((o.kind in DURATION_KINDS && now - s < o.min * MIN) || now < p.getLong("cq_" + o.id, 0)) continue
             if (mode(c, "custom_" + o.id, now) == "popup") {
                 val channel = "custom_glucose_alerts"
                 val nm = c.getSystemService(NotificationManager::class.java)
@@ -313,20 +322,57 @@ object Glucose {
                     .setContentIntent(PendingIntent.getActivity(c, 6, GlucoseHost.openIntent(c), PendingIntent.FLAG_IMMUTABLE))
                     .setAutoCancel(true).build()
                 try { NotificationManagerCompat.from(c).notify(o.id, NOTE_FALL, alert) } catch (_: SecurityException) {}
-                p.edit().putLong("cq_" + o.id, now + QUIET_MIN * MIN).apply()
+                p.edit().putLong("cq_" + o.id, now + ownQuiet(o) * MIN).apply()
                 continue
             }
-            start(c, l.last().second, s, low = o.below && o.fallRate == 0, own = o.id)
+            start(c, l.last().second, s, low = (o.kind == "level" && o.below) || o.kind == "predict", own = o.id)
             return true
         }
         return false
     }
-    private fun ownSince(o: Own, l: List<Pair<Long, Int>>): Long? {
-        if (o.fallRate == 0) return since(l, o.below, o.level)
-        val rate = perMin(l) ?: return null
-        return l.last().first.takeIf { rate <= -o.fallRate }
+    private fun ownQuiet(o: Own) = if (o.quiet > 0) o.quiet else QUIET_MIN
+    // since when the condition of an own alarm holds (null: it doesn't). The ones that need a minimum time return when it began.
+    private fun ownSince(c: Context, o: Own, l: List<Pair<Long, Int>>): Long? {
+        val now = System.currentTimeMillis()
+        val fresh = l.isNotEmpty() && now - l.last().first <= 15 * MIN
+        return when (o.kind) {
+            "fall" -> { val rate = perMin(l) ?: return null; l.last().first.takeIf { rate <= -o.fallRate } }
+            "rise" -> { val rate = perMin(l) ?: return null; l.last().first.takeIf { fresh && rate >= o.value } }
+            "predict" -> {
+                val rate = perMin(l) ?: return null; val v = l.last().second
+                l.last().first.takeIf { fresh && v > o.level && rate < 0 && v + rate * o.min <= o.level }
+            }
+            "flat" -> {
+                if (!fresh) return null
+                val v = l.last().second; var t = l.last().first
+                for (i in l.indices.reversed()) { if (abs(l[i].second - v) <= 3) t = l[i].first else break }
+                t.takeIf { now - it >= 0 && t < l.last().first }
+            }
+            "reservoir" -> GlucoseHost.camaps(c, "reservoirUnits")?.takeIf { it < o.value }?.let { now }
+            "battery" -> GlucoseHost.camaps(c, "pumpBatteryPercent")?.takeIf { it < o.value }?.let { now }
+            "sensor" -> GlucoseHost.camaps(c, "sensorEndsInMinutes")?.takeIf { it < o.value * 60 }?.let { now }
+            "pump" -> GlucoseHost.camaps(c, "pumpContactMinutesAgo")?.takeIf { it >= o.value }?.let { now }
+            "dayins" -> GlucoseHost.camaps(c, "insulinToday")?.takeIf { it > o.value }?.let { now }
+            "basalcut" -> GlucoseHost.camaps(c, "basalCutMinutes")?.takeIf { it > 0 }?.let { now - it.toLong() * MIN }
+            "basalboost" -> GlucoseHost.camaps(c, "basalBoostMinutes")?.takeIf { it > 0 }?.let { now - it.toLong() * MIN }
+            else -> since(l, o.below, o.level)
+        }
     }
-    fun ownText(c: Context, o: Own) = if (o.fallRate > 0) "Falling at least ${rateText(c, o.fallRate.toDouble())} per minute" else (if (o.below) "Under " else "Over ") + "${fmt(c, o.level)} ${unitName(c)}" + if (o.min > 0) " for ${dur(o.min)}" else ""
+    private fun num(v: Double) = if (v % 1.0 == 0.0) v.toLong().toString() else String.format(java.util.Locale.ROOT, "%.1f", v)
+    fun ownText(c: Context, o: Own) = when (o.kind) {
+        "fall" -> "Falling at least ${rateText(c, o.fallRate.toDouble())} per minute"
+        "rise" -> "Rising at least ${rateText(c, o.value)} per minute"
+        "predict" -> "Heading under ${fmt(c, o.level)} ${unitName(c)} within ${dur(o.min)}"
+        "flat" -> "No change in the reading for ${dur(o.min)}: check the sensor"
+        "reservoir" -> "Pump reservoir under ${num(o.value)} U"
+        "battery" -> "Pump battery under ${num(o.value)} %"
+        "sensor" -> "Sensor session ends in under ${num(o.value)} h"
+        "pump" -> "No contact with the pump for ${dur(o.value.toInt())}"
+        "dayins" -> "Insulin today over ${num(o.value)} U"
+        "basalcut" -> "CamAPS has held back insulin for ${dur(o.min)}"
+        "basalboost" -> "CamAPS has added insulin for ${dur(o.min)}"
+        else -> (if (o.below) "Under " else "Over ") + "${fmt(c, o.level)} ${unitName(c)}" + if (o.min > 0) " for ${dur(o.min)}" else ""
+    }
 
     // the reading about 30 minutes ago (20 to 40 minutes back), if there is one
     private fun ago(l: List<Pair<Long, Int>>, now: Long): Int? =
@@ -346,7 +392,7 @@ object Glucose {
             if ((urgentDue && !urgent(c)) || ((own != null || falling(c)) && lowDue)) {
                 stop(c, quiet = false)
             } else {
-                val recovered = if (falling(c)) (perMin(l) ?: 0.0) > -fallRate(c) else if (own != null) ownSince(own, l) == null else if (low(c)) v >= UNDER else v <= HIGH
+                val recovered = if (falling(c)) (perMin(l) ?: 0.0) > -fallRate(c) else if (own != null) ownSince(c, own, l) == null else if (low(c)) v >= UNDER else v <= HIGH
                 if (recovered) finishRecovered(c, "Glucose alarm stopped", "Glucose is ${fmt(c, v)} ${unitName(c)} now.")
                 return
             }
@@ -559,7 +605,7 @@ object Glucose {
         if (testKey != null && !alarming(c)) { finishTest(c); return }
         val e = prefs(c).edit().putBoolean("alarming", false).remove("silentNow")
         val own = ownNow(c); e.remove("customId")
-        if (quiet && own != null) e.putLong("cq_" + own.id, System.currentTimeMillis() + QUIET_MIN * MIN)     // that own alarm is quiet now
+        if (quiet && own != null) e.putLong("cq_" + own.id, System.currentTimeMillis() + ownQuiet(own) * MIN)     // that own alarm is quiet now
         else if (quiet) {
             val now = System.currentTimeMillis()
             if (urgent(c)) { e.putLong("urgentQuietUntil", now + URGENT_QUIET_MIN * MIN); e.putLong("lowQuietUntil", maxOf(prefs(c).getLong("lowQuietUntil", 0), now + URGENT_QUIET_MIN * MIN)) }

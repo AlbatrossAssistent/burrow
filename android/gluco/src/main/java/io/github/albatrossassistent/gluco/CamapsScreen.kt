@@ -444,6 +444,21 @@ class CamapsScreen : AccessibilityService() {
             }
             return readings
         }
+        /** One value read from CamAPS right now, for the alarms (null: not known or too old). Times that were counted when read are counted on. */
+        fun current(c: Context, key: String): Double? {
+            val now = System.currentTimeMillis()
+            if (key == "basalCutMinutes" || key == "basalBoostMinutes")
+                return CamapsBasal.runningMinutes(CamapsWide.changes(c), if (key == "basalCutMinutes") setOf("less", "off") else setOf("more"), now).toDouble()
+            val p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val value = p.getString(key, null)?.toDoubleOrNull() ?: return null
+            val age = (now - p.getLong(key + "At", 0)) / 60_000.0
+            if (age < 0 || age > 1440) return null
+            return when (key) {
+                "sensorEndsInMinutes" -> value - age
+                "pumpContactMinutesAgo" -> value + age
+                else -> value
+            }
+        }
         private fun texts(p: android.content.SharedPreferences): JSONObject {
             val texts = JSONObject()
             for (key in CamapsInfo.textKeys) {

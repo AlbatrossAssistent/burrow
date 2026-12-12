@@ -23,6 +23,7 @@ object GlucoseHost {
     fun observeNotification(c: Context, pkg: String, postedAt: Long, rows: () -> List<String>) =
         io.github.albatrossassistent.gluco.CamapsScreen.observeNotification(c, pkg, postedAt, rows)
     fun active(c: Context) = true
+    fun camaps(c: Context, key: String): Double? = io.github.albatrossassistent.gluco.CamapsScreen.current(c, key)
     fun openIntent(c: Context): Intent = Intent().setClassName(c, "io.github.albatrossassistent.gluco.MainActivity")
 
     fun note(c: Context, title: String, text: String, id: Int) {
