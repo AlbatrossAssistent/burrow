@@ -102,6 +102,11 @@
   .glu-groups button[aria-pressed="true"] { color: var(--fg); background: var(--bg); box-shadow: 0 1px 5px #0002; font-weight: 600; }
   section[data-settings] { padding: 8px clamp(10px, 3vw, 18px); border: 1px solid var(--line); border-radius: 15px; margin-top: 12px; }
   section[data-settings] > h2 { min-height: 40px; color: var(--fg); font-weight: 600; font-size: 15px; margin: 0; }
+  .kv { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; padding: 10px 0 12px; border-bottom: 1px solid var(--line); }
+  .kv > div { min-width: 0; }
+  .kv small { display: block; color: var(--muted); font-size: 12px; margin-bottom: 1px; }
+  .kv b { font-weight: 600; font-size: 16px; overflow-wrap: anywhere; }
+  .kvh { color: var(--muted); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; padding-top: 12px; }
   section[data-settings] > .row:last-child { border-bottom: 0; }
   section[data-settings] .row { flex-wrap: wrap; }
   section[data-settings] .row:not(.col) > div:first-child { flex-basis: min(45%, 160px); }
@@ -363,72 +368,85 @@ function paint() {
     ${row("Units", "", seg("unit", lv.unit || "mgdl", [["mgdl", "mg/dL"], ["mmol", "mmol/L"]]))}
   </section>
 
-  <section data-settings="Connections"><h2>CamAPS readings</h2>
-    ${row("Background notifications", !p.notifaccess ? "Allow notification access to read CamAPS updates while the phone is locked." : S.camapsScreen?.notificationAt ? "Last CamAPS notification posted " + new Date(S.camapsScreen.notificationAt).toLocaleString() : "Listening for CamAPS notifications on this phone.", p.notifaccess ? "" : '<button class="btn" data-ask="notifaccess">Allow</button>')}
-    ${S.camapsScreen?.enabled && S.camapsScreen.canCapture ? row("Landscape preview", esc(S.camapsScreen.chartStatus || "Capture the next visible CamAPS landscape window once. The image stays on this phone."), '<button class="btn" id="captureChart">Capture next view</button>') : ""}
-    ${S.camapsScreen?.capturedAt ? '<img id="chartCapture" style="width:100%;height:auto" alt="CamAPS landscape window">' + row("Preview captured", new Date(S.camapsScreen.capturedAt).toLocaleString(), '<button class="btn" id="clearChart">Clear</button>') : ""}
-    ${S.camapsScreen?.enabled ? sw("camapsCompanion", S.camapsScreen.companion, "This phone is a CamAPS companion", "Gluco opens the CamAPS Information panel every 5 minutes and the menu every 15 minutes, reads them and closes them again, and turns CamAPS to its landscape graph every 30 seconds to read it (faster while the patient\u2019s phone has CamAPS open). It presses nothing else. With this switch off (the patient\u2019s phone) it presses nothing at all. Keep CamAPS open on screen. Only for a companion phone, never the phone that runs the pump.") : ""}
-    ${(() => { const c = S.camapsScreen; if (!c?.enabled) return ""; const pe = c.peer || {};
-      if (c.companion) return row("Pair the patient's phone", pe.qr ? "On the patient's phone: Gluco → CamAPS readings → Scan the spare phone's code, then type the 16 digits. Both phones on the same Wi-Fi." + (pe.heardAt ? " Last heard from it " + ago(pe.heardAt) + "." : "") : "Connect this phone to Wi-Fi first.", pe.code ? '<button class="btn" id="peerRenew">New code</button>' : "")
-        + (pe.qr ? '<div style="text-align:center;padding:10px">' + qrSvg(pe.qr, {dark: "#000", light: "#fff"}).replace("<svg", '<svg style="width:220px;height:220px;background:#fff;padding:8px;border-radius:12px"') + '<div style="font:600 22px monospace;letter-spacing:1px;margin-top:8px">' + esc(pe.code) + '</div><small>The 16 digits are typed by hand and never in the QR code</small></div>' : "");
-      return pe.paired ? row("Spare phone connected", pe.error ? "Last try failed: " + esc(pe.error) : pe.sentAt ? "Told it " + ago(pe.sentAt) + "." : "", '<button class="btn" id="peerForget">Disconnect</button>')
-          + sw("camapsSignal", c.signal !== false, "Tell the spare phone while CamAPS is open", "This is the patient's phone: it only reads. While CamAPS is open here, and while a meal or bolus is typed, the spare phone looks at its CamAPS more often. Direct between the two phones, same Wi-Fi.")
-        : pe.pending ? row("Type the 16 digits", "Shown on the spare phone under its QR code.", '<input id="peerDigits" inputmode="numeric" maxlength="19" placeholder="0000 0000 0000 0000" style="width:11em"> <button class="btn solid" id="peerGo">Connect</button>')
-        : row("Spare phone", "Scan the QR code the spare phone shows (Gluco → CamAPS readings, with its companion switch on).", '<button class="btn solid" id="peerScan">Scan</button>'); })()}
-    ${(() => { const w = S.camapsScreen?.adbWifi; if (!w) return "";
-      return w.allowed ? sw("adbWifi", w.on, "Wireless debugging", w.developer ? "Lets a PC reach this phone over Wi-Fi with adb. Gluco switches it on or off for you; the phone must be on Wi-Fi." : "Developer options are off: Settings → About phone → tap Build number 7 times.")
-        : row("Wireless debugging", "Gluco can switch it on for you once a PC has allowed it (one time): adb shell pm grant io.github.albatrossassistent.gluco android.permission.WRITE_SECURE_SETTINGS", ""); })()}
-    ${(() => { const e = S.camapsScreen?.entries; if (!e || !(e.sessions || []).length) return "";
-      const t = ms => new Date(ms).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
-      const name = {meal: "Meal", correction: "Correction", hypoTreatment: "Low treatment", slowMeal: "Long meal"};
-      const sign = x => (x > 0 ? "+" : "") + x;
-      const rows = e.sessions.slice(0, 8).map(s => {
-        const parts = [];
-        if (s.carbs != null) parts.push(s.carbsFirst != null && s.carbsFirst !== s.carbs ? "carbs " + s.carbsFirst + " → " + s.carbs + " g" : "carbs " + s.carbs + " g");
-        if (s.units != null) parts.push(s.calculated != null && s.calculated !== s.units ? "CamAPS " + s.calculated + " → " + s.units + " U (" + sign(s.addedByPatient) + " by you)" : s.units + " U");
-        const state = s.typing ? "typing now" : s.confirmed ? "given" : "not seen as given";
-        return row((name[s.kind] || s.kind) + " · " + t(s.start), state + (s.corrections ? " · " + s.corrections + " change" + (s.corrections > 1 ? "s" : "") : ""), esc(parts.join(" · ")));
+  ${(() => {
+    const c = S.camapsScreen || {}, pe = c.peer || {}, w = c.wide, e = c.entries, ab = c.adbWifi;
+    const t = ms => new Date(ms).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+    const sign = x => (x > 0 ? "+" : "") + x;
+    const dur = v => (v >= 1440 ? Math.floor(v / 1440) + " d " : "") + Math.floor(v / 60) % 24 + " h " + Math.round(v % 60) + " min";
+    const hms = v => [Math.floor(v / 3600), Math.floor(v / 60) % 60, v % 60].map(n => String(n).padStart(2, "0")).join(":");
+    const rd = (k, src = c.readings) => src?.[k];
+    // ---- 1. CamAPS: is it being read, and how ----
+    const state = !c.enabled ? row("Screen reader off", "Needed to read the CamAPS screen.", '<button class="btn solid" data-ask="screenReader">Turn on</button>', "bad")
+      : row("Reading CamAPS", c.inspected ? "Last checked " + ago(c.inspected) : "Open CamAPS to start", '<button class="btn" data-ask="screenReader">Settings</button>', "ok");
+    const notif = row("Notifications", !p.notifaccess ? "Allow notification access to read CamAPS while the phone is locked." : c.notificationAt ? "Last CamAPS notification " + ago(c.notificationAt) : "Listening", p.notifaccess ? "" : '<button class="btn" data-ask="notifaccess">Allow</button>', p.notifaccess ? "ok" : "bad");
+    const main = '<section data-settings="Connections"><h2>CamAPS</h2>' + state + notif
+      + (c.enabled ? sw("camapsCompanion", c.companion, "Spare phone", "Opens the Information panel every 5 min and the menu every 15 min and reads the graph every 30 s (faster while the patient's phone has CamAPS open). Presses nothing else. Never for the phone that runs the pump.") : "")
+      + (c.enabled ? sw("camapsBlackout", c.blackout, "Black screen", "Screen stays on but pitch black so it can't burn in. Tap to look for a minute. Steps aside during an alarm.") : "")
+      + '</section>';
+    // ---- 2. two phones ----
+    let link = "";
+    if (c.enabled) {
+      link = '<section data-settings="Connections"><h2>Two phones</h2>';
+      if (c.companion) link += row("Patient's phone", pe.qr ? "On the patient's phone: Gluco → Two phones → Scan, then type the 16 digits. Same Wi-Fi." + (pe.heardAt ? " Heard from it " + ago(pe.heardAt) + "." : "") : "Connect this phone to Wi-Fi first.", pe.code ? '<button class="btn" id="peerRenew">New code</button>' : "")
+        + (pe.qr ? '<div style="text-align:center;padding:12px 0">' + qrSvg(pe.qr, {dark: "#000", light: "#fff"}).replace("<svg", '<svg style="width:200px;height:200px;background:#fff;padding:8px;border-radius:12px"') + '<div style="font:600 21px monospace;letter-spacing:1px;margin-top:8px">' + esc(pe.code) + '</div><small style="color:var(--muted)">The 16 digits are typed by hand, never in the QR code</small></div>' : "");
+      else if (pe.paired) link += row("Spare phone", pe.error ? '<span class="err">Last try failed: ' + esc(pe.error) + "</span>" : pe.sentAt ? "Told it " + ago(pe.sentAt) : "Connected", '<button class="btn" id="peerForget">Disconnect</button>', pe.error ? "bad" : "ok")
+        + sw("camapsSignal", c.signal !== false, "Tell it while CamAPS is open", "The spare phone looks at its CamAPS more often while CamAPS is open here and while a meal or bolus is typed.");
+      else if (pe.pending) link += row("Type the 16 digits", "Shown on the spare phone under its QR code.", '<input id="peerDigits" inputmode="numeric" maxlength="19" placeholder="0000 0000 0000 0000" style="width:11em"> <button class="btn solid" id="peerGo">Connect</button>');
+      else link += row("Spare phone", "Scan the QR code the spare phone shows.", '<button class="btn solid" id="peerScan">Scan</button>');
+      link += '</section>';
+    }
+    // ---- 3. the numbers, compact: nothing shown that has no value ----
+    const groups = [
+      ["Now", [["activeInsulin", "Active insulin", "U"], ["infusionRate", "Basal now", "U/h"], ["autoMode", "Auto mode", "onoff"], ["boostSecondsSeen", "Boost timer", "s"], ["easeOffSecondsSeen", "Ease-off timer", "s"], ["carbsShown", "Carbs shown", "g"], ["bolusDelivered", "Bolus delivered", "U"]]],
+      ["Pump", [["reservoirUnits", "Reservoir", "U"], ["pumpBatteryPercent", "Battery", "%"], ["lastBolusUnits", "Last bolus", "U"], ["pumpContactMinutesAgo", "Pump contact", "min ago"], ["sensorDataMinutesAgo", "Sensor data", "min ago"], ["reservoirFilledMinutes", "Filled since", "m"]]],
+      ["Sensor", [["sensorInsertedMinutes", "Inserted", "m"], ["sensorEndsInMinutes", "Ends in", "m"], ["lastCalibrationMinutes", "Last calibration", "m"]]],
+      ["Days", [["insulinToday", "Insulin today", "U"], ["insulinYesterday", "Insulin yesterday", "U"], ["glucoseToday", "Glucose today", "mg/dL"], ["glucoseYesterday", "Glucose yesterday", "mg/dL"], ["glucoseTarget", "Target", "mg/dL"]]],
+      ["Entry screens", [["calculatorCarbsGrams", "Calculator carbs", "g"], ["calculatorTotalUnits", "Calculator total", "U"], ["bolusReviewUnits", "Bolus to deliver", "U"], ["mealFormGrams", "Meal entry", "g"], ["mealOrSnackFormGrams", "Meal or snack", "g"], ["hypoTreatmentFormGrams", "Hypo treatment", "g"], ["slowMealFormGrams", "Slow meal", "g"]]],
+    ];
+    let newest = 0, cells = "";
+    for (const [name, list] of groups) {
+      const items = list.map(([k, label, unit]) => {
+        const screen = rd(k), notice = rd(k, c.notificationReadings), o = notice && (!screen || notice.seenAt > screen.seenAt) ? notice : screen;
+        if (!o) return "";
+        newest = Math.max(newest, o.seenAt);
+        // minutes keep running after the screen was read: show them as they are now
+        const gone = Math.max(0, Math.floor((S.now - o.seenAt) / 60000));
+        const val = unit === "min ago" || (unit === "m" && k !== "sensorEndsInMinutes") ? o.value + gone : k === "sensorEndsInMinutes" ? Math.max(0, o.value - gone) : o.value;
+        const v = unit === "s" ? hms(o.value) : unit === "m" ? dur(val) : unit === "onoff" ? (o.value ? "On" : "Off") : esc(val) + " " + unit;
+        return `<div title="Seen ${new Date(o.seenAt).toLocaleString()}"><small>${label}</small><b>${v}</b></div>`;
       }).join("");
-      const ins = S.camapsScreen?.readings?.insulinToday?.value;
-      return row("Typed in CamAPS today", e.count ? e.count + " given: " + e.patientUnitsToday.toFixed(2) + " U" + (ins != null ? " of " + ins + " U today" : "") + (e.addedByPatientToday ? ", " + sign(Math.round(e.addedByPatientToday * 20) / 20) + " U added over CamAPS's suggestion" : "") : "Nothing given yet today.", "") + rows; })()}
-    ${S.camapsScreen?.enabled ? sw("camapsBlackout", S.camapsScreen.blackout, "Black screen over CamAPS", "Keeps the screen on but pitch black so it cannot burn in. Tap it to look for a minute. It goes away by itself during a glucose alarm and while Gluco reads the graph.") : ""}
-    ${(() => { const w = S.camapsScreen?.wide; if (!w || (!w.chart && !w.status)) return "";
-      const t = ms => new Date(ms).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
-      const name = {meal: "Meal", correction: "Correction", hypoTreatment: "Low treatment", slowMeal: "Long meal"};
+      if (items) cells += `<div class="kvh">${name}</div><div class="kv">${items}</div>`;
+    }
+    const texts = Object.entries(c.texts || {}).map(([k, o]) => `<div title="Seen ${new Date(o.seenAt).toLocaleString()}"><small>${{loopMode: "Mode", trendText: "Trend"}[k] || k}</small><b>${esc(o.value)}</b></div>`).join("");
+    const values = (cells || texts) ? '<section data-settings="Connections"><h2>Pump &amp; sensor</h2>' + (texts ? `<div class="kv">${texts}</div>` : "") + cells + (newest ? `<small style="display:block;color:var(--muted);padding:8px 0">Newest value ${ago(newest)}. Hold a value to see when it was read.</small>` : "") + '</section>' : "";
+    // ---- 4. what was typed and what the graph shows ----
+    const name = {meal: "Meal", correction: "Correction", hypoTreatment: "Low treatment", slowMeal: "Long meal"};
+    let today = "";
+    const sess = (e?.sessions || []).slice(0, 6).map(s => {
+      const parts = [];
+      if (s.carbs != null) parts.push(s.carbsFirst != null && s.carbsFirst !== s.carbs ? s.carbsFirst + " → " + s.carbs + " g" : s.carbs + " g");
+      if (s.units != null) parts.push(s.calculated != null && s.calculated !== s.units ? "CamAPS " + s.calculated + " → " + s.units + " U" : s.units + " U");
+      const extra = s.addedByPatient ? sign(s.addedByPatient) + " U by you" : "";
+      const st = s.typing ? "typing now" : s.confirmed ? "given" : "not seen as given";
+      return row((name[s.kind] || s.kind) + " · " + t(s.start), [st, extra, s.corrections ? s.corrections + " change" + (s.corrections > 1 ? "s" : "") : ""].filter(Boolean).join(" · "), esc(parts.join(" · ")));
+    }).join("");
+    const ins = rd("insulinToday")?.value;
+    if (e && e.sessions?.length) today += row("Typed today", e.count ? e.count + " given: " + e.patientUnitsToday.toFixed(2) + " U" + (ins != null ? " of " + ins + " U" : "") + (e.addedByPatientToday ? " · " + sign(Math.round(e.addedByPatientToday * 20) / 20) + " U added over CamAPS" : "") : "Nothing given yet today") + sess;
+    if (w && (w.chart || w.status)) {
       const now = Date.now(), seg = w.chart?.delivered?.find(s => s.start <= now && now < s.end);
-      const ev = (w.events || []).filter(e => now - e.at < 86400000).reverse().map(e => row(name[e.kind] || e.kind, t(e.at) + (e.until ? " – " + t(e.until) : "") + (e.ongoing ? " · still covering" : ""),
-        [e.units != null ? e.units + " U" : "", e.grams != null ? e.grams + " g" : ""].filter(Boolean).join(" · "))).join("");
-      return row("Landscape graph", esc(w.status || "") + (w.chart ? " Read " + ago(w.chart.readAt) + "." : ""), seg ? seg.rate + " U/h" + (seg.planned ? " planned" : "") : "") + ev; })()}
-    ${Object.entries(S.camapsScreen?.texts || {}).map(([k, obs]) => row({loopMode: "CamAPS mode", trendText: "Trend"}[k] || k, "Screen seen " + new Date(obs.seenAt).toLocaleString(), esc(obs.value))).join("")}
-    ${row(S.camapsScreen?.enabled ? "Screen reader enabled" : "Screen reader off", "Open the CamAPS info panel. If CamAPS supports split screen on this phone, leave it visible alongside another app." + (S.camapsScreen?.inspected ? " Last checked " + ago(S.camapsScreen.inspected) + "." : ""), '<button class="btn" data-ask="screenReader">Accessibility settings</button>')}
-    ${Object.entries({activeInsulin:["Active insulin","U"], infusionRate:["Insulin infusion rate","U/h"], carbsShown:["Carbohydrates shown","g"], bolusDelivered:["Bolus labeled delivered","U"]}).map(([k,[label,unit]]) => {
-      const screen = S.camapsScreen?.readings?.[k], notice = S.camapsScreen?.notificationReadings?.[k];
-      const fromNotice = notice && (!screen || notice.seenAt > screen.seenAt);
-      const obs = fromNotice ? notice : screen;
-      return obs ? row(label, (fromNotice ? "Notification posted " : "Screen seen ") + new Date(obs.seenAt).toLocaleString(), esc(obs.value) + " " + unit) : row(label, "No labeled value in the last 24 hours");
-    }).join("")}
-    ${Object.entries({
-      calculatorCarbsGrams:["Calculator carbs","g"], calculatorTotalUnits:["Calculator total","U"],
-      bolusReviewUnits:["Bolus awaiting delivery","U"], mealFormGrams:["Meal entry (type unavailable)","g"],
-      mealOrSnackFormGrams:["Meal or snack entry","g"], hypoTreatmentFormGrams:["Hypo treatment entry","g"],
-      slowMealFormGrams:["Slowly absorbed meal entry","g"], boostSecondsSeen:["Boost timer when seen","s"],
-      easeOffSecondsSeen:["Ease-off timer when seen","s"],
-      reservoirUnits:["Reservoir","U"], pumpBatteryPercent:["Pump battery","%"], lastBolusUnits:["Last bolus","U"],
-      insulinToday:["Insulin today","U"], insulinYesterday:["Insulin yesterday","U"],
-      glucoseToday:["Glucose today (CamAPS)","mg/dL"], glucoseYesterday:["Glucose yesterday (CamAPS)","mg/dL"], glucoseTarget:["Glucose target","mg/dL"],
-      pumpContactMinutesAgo:["Pump contact","min ago"], sensorDataMinutesAgo:["Sensor data","min ago"],
-      reservoirFilledMinutes:["Reservoir filled","m"], sensorInsertedMinutes:["Sensor inserted","m"],
-      sensorEndsInMinutes:["Sensor session ends in","m"], lastCalibrationMinutes:["Last calibration","m"], autoMode:["Auto mode","onoff"]
-    }).map(([key,[label,unit]]) => {
-      const obs = S.camapsScreen?.readings?.[key];
-      if (!obs) return "";
-      const v = obs.value;
-      const value = unit === "s" ? [Math.floor(v / 3600), Math.floor(v / 60) % 60, v % 60].map(n => String(n).padStart(2, "0")).join(":")
-        : unit === "m" ? (v >= 1440 ? Math.floor(v / 1440) + " d " : "") + Math.floor(v / 60) % 24 + " h " + Math.round(v % 60) + " min"
-        : unit === "onoff" ? (v ? "On" : "Off") : esc(v) + " " + unit;
-      return row(label, "Screen seen " + new Date(obs.seenAt).toLocaleString(), value);
-    }).join("")}
-  </section>
+      const ev = (w.events || []).filter(x => now - x.at < 86400000).reverse().slice(0, 6).map(x => row(name[x.kind] || x.kind, t(x.at) + (x.until ? " – " + t(x.until) : "") + (x.ongoing ? " · still covering" : ""), [x.units != null ? x.units + " U" : "", x.grams != null ? x.grams + " g" : ""].filter(Boolean).join(" · "))).join("");
+      today += row("Graph", esc(w.status || "") + (w.chart ? " Read " + ago(w.chart.readAt) + "." : ""), seg ? seg.rate + " U/h" + (seg.planned ? " planned" : "") : "") + ev;
+    }
+    if (today) today = '<section data-settings="Connections"><h2>Meals &amp; graph</h2>' + today + '</section>';
+    // ---- 5. rarely needed ----
+    let adv = "";
+    if (ab) adv += ab.allowed ? sw("adbWifi", ab.on, "Wireless debugging", ab.developer ? "Lets a PC reach this phone over Wi-Fi. The phone must be on Wi-Fi." : "Turn on Developer options first: Settings → About phone → tap Build number 7 times.")
+      : row("Wireless debugging", "Once, from a PC: adb shell pm grant io.github.albatrossassistent.gluco android.permission.WRITE_SECURE_SETTINGS", "");
+    if (c.enabled && c.canCapture) adv += row("Landscape preview", esc(c.chartStatus || "Keep one picture of the next landscape CamAPS window, on this phone only."), '<button class="btn" id="captureChart">Capture</button>');
+    if (c.capturedAt) adv += '<img id="chartCapture" style="width:100%;height:auto" alt="CamAPS landscape window">' + row("Preview captured", new Date(c.capturedAt).toLocaleString(), '<button class="btn" id="clearChart">Clear</button>');
+    if (adv) adv = '<section data-settings="Connections"><h2>Advanced</h2>' + adv + '</section>';
+    return main + link + values + today + adv;
+  })()}
   <section data-settings="Connections"><h2>Your PC</h2>
     ${lv.hook ? sw("screenShare", S.screenShare, "Sync screen readings", "Send the last labeled values and observation times with glucose updates to this PC for AI recall.") : ""}
     ${lv.hook ? sw("notificationShare", S.notificationShare, "Sync notification readings", "Include labeled CamAPS values and notification times with glucose updates to this PC for AI recall.") : ""}
