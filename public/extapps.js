@@ -1,17 +1,13 @@
 "use strict";
 // The extension apps' own pages, in each app's look (black or white, flat lists, like Moonbase Gluco on the phone):
-//   remote: host availability, the last live desktop round trip, and desktop options.
-//           The Moonbase Remote app (Android) shows only this page; Back from the desktop comes back to it.
 //   gluco:  the newest reading Moonbase Gluco sent this PC, the last 3 hours, the PC's glucose dot (test it) and the code to pair.
 //   albatross: the Moonbase apps that reach this PC (Android, Windows, browsers), when each last did, and where to get them.
 // On the website and the Windows app, Home's tabs open them (extPage(kind)); × or Escape closes them.
-// Uses the main page's helpers: $, esc, toast, pcCall, setView, S, saveSettings, connected, remotePC, ago.
+// Uses the main page's helpers: $, esc, toast, pcCall, setView, S, saveSettings, connected, ago.
 (() => {
-const A = window.AlbatrossRemote || null, AND = window.AlbatrossAndroid || null;
 const EYES = "M9.91,10.47H10.85A1.88,1.88 0,0 1,12.73 12.35V15.12A1.88,1.88 0,0 1,10.85 17H9.91A1.88,1.88 0,0 1,8.02 15.12V12.35A1.88,1.88 0,0 1,9.91 10.47ZM17.15,10.47H18.09A1.88,1.88 0,0 1,19.98 12.35V15.12A1.88,1.88 0,0 1,18.09 17H17.15A1.88,1.88 0,0 1,15.27 15.12V12.35A1.88,1.88 0,0 1,17.15 10.47Z";
 const wavy = (() => { const p = []; for (let i = 0; i < 96; i++) { const a = (i / 96) * 2 * Math.PI - Math.PI / 2, r = 11.35 + 0.8 * Math.cos(12 * (a + Math.PI / 2)); p.push((14 + r * Math.cos(a)).toFixed(2) + "," + (14 + r * Math.sin(a)).toFixed(2)); } return "M" + p[0] + "L" + p.slice(1).join(" ") + "Z"; })();
 const APPS = {
-  remote: { name: "Moonbase Remote", colour: "#5E5CE6", face: "M9,3H19A6,6 0,0 1,25 9V19A6,6 0,0 1,19 25H9A6,6 0,0 1,3 19V9A6,6 0,0 1,9 3Z" + EYES },
   gluco: { name: "Moonbase Gluco", colour: "#E5484D", face: wavy + EYES },
   albatross: { name: "Moonbase", colour: "#0A84FF", face: "M14,2a12,12 0,1 0,0 24a12,12 0,1 0,0 -24Z" + EYES },
 };
@@ -40,11 +36,6 @@ const CSS = `
 #extPage .chart svg { display: block; width: 100%; margin-top: 16px; overflow: visible; }
 #extPage .chart text { font-size: 11px; fill: var(--muted); font-family: inherit; }
 #extPage .go { margin-top: 22px; width: 100%; height: 56px; border: 0; border-radius: 16px; background: var(--fg); color: var(--bg); font: inherit; font-size: 17px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 10px; cursor: pointer; }
-@keyframes remote-home-in { from { opacity: .4; transform: translateY(6px); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: no-preference) {
-  #extPage.remote-home:not([hidden]) { animation: remote-home-in 200ms ease-out; }
-  #extPage.remote-home .go { transition: transform 140ms ease-out; }
-}
 #extPage .go:active { transform: scale(.98); } #extPage .go svg { width: 20px; height: 20px; }
 #extPage section { margin-top: 34px; }
 #extPage h2 { margin: 0 0 4px; font-size: 13px; font-weight: 500; color: var(--muted); }
@@ -72,10 +63,9 @@ const CSS = `
 @media (prefers-reduced-motion: no-preference) { #extPage .btn { transition: background-color .15s, border-color .15s; } #extPage .btn:active { background-color: var(--soft); } }
 #extPage .qr { width: 220px; padding: 12px; border-radius: 16px; background: #fff; margin-top: 4px; } #extPage .qr svg { display: block; width: 100%; height: auto; }`;
 
-const P = { kind: "", online: null, name: "", desk: false, up: {}, armed: 0, timers: [], gl: null, glAt: 0, devs: null, qr: false };
+const P = { kind: "", timers: [], gl: null, glAt: 0, devs: null, qr: false };
 const ls = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch { return d; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
-const closable = () => !A;
 const page = () => document.getElementById("extPage");
 
 function root() {
@@ -87,7 +77,7 @@ function root() {
 }
 const head = (state, cls) => { const a = APPS[P.kind];
   return `<header><span class="logo" style="background:${a.colour}"><svg viewBox="0 0 28 28"><path fill="#fff" fill-rule="evenodd" d="${a.face}"/></svg></span><b>${a.name}</b>
-    <span class="state"><span class="dot ${cls || ""}"></span>${esc(state)}</span>${closable() ? '<button class="x" type="button" data-a="close" aria-label="Close" title="Close (Esc)">×</button>' : ""}</header>`; };
+    <span class="state"><span class="dot ${cls || ""}"></span>${esc(state)}</span><button class="x" type="button" data-a="close" aria-label="Close" title="Close (Esc)">×</button></header>`; };
 // a line chart of [t, v] over a time window (the last ms milliseconds), with dashed guide lines at the given values
 function lineChart(pts, ms, H, guides = [], fmt = (v) => v, left = "", right = "now") {
   if (pts.length < 2) return "";
@@ -99,49 +89,6 @@ function lineChart(pts, ms, H, guides = [], fmt = (v) => v, left = "", right = "
   const g = guides.map((v) => `<line x1="${padL}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="currentColor" stroke-opacity=".18" stroke-dasharray="3 4"/><text x="${padL - 6}" y="${y(v) + 4}" text-anchor="end">${fmt(v)}</text>`).join("");
   const last = pts[pts.length - 1];
   return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">${g}<path d="${d}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${x(last[0])}" cy="${y(last[1])}" r="3.5" fill="currentColor"/><text x="${padL}" y="${H - 2}">${left}</text><text x="${W}" y="${H - 2}" text-anchor="end">${right}</text></svg></div>`;
-}
-
-// ---------- Remote ----------
-let pendingHostCheck = null;
-async function checkHostAvailability() {
-  if (P.kind !== "remote" || P.desk || document.hidden || pendingHostCheck) return;
-  const request = pendingHostCheck = {};
-  let info;
-  try { info = await pcCall("/pc/info", null, "GET"); } catch {}
-  if (pendingHostCheck !== request) return;
-  pendingHostCheck = null;
-  if (P.desk || document.hidden) return;
-  // The companion only needs the authenticated desktop host. Its connection
-  // should not depend on Ollama or the main app's model, chat and search setup.
-  P.online = !!info;
-  if (A) connected = P.online && !guestMode;
-  P.name = info?.name || P.name;
-  paint();
-}
-function remoteHtml() {
-  const last = P.online && window.lastDesktopPing?.();
-  const q = ls("burrow.rdQuality", "auto"), up = P.up = A ? (() => { try { return JSON.parse(A.update()); } catch { return {}; } })() : {};
-  return head(P.online === null ? "Checking…" : P.online ? "Online" : "Offline", P.online === null ? "" : P.online ? "ok" : "bad") + `
-  <div class="hero">
-    <div class="pc">${esc(P.name || "Your PC")}</div>
-    ${last ? `<div class="val"><b>${last.ms}</b><span>ms</span></div><div class="sub">Last live desktop ping · ${esc(ago(last.at))}</div>`
-      : P.online ? '<div class="sub">Open the desktop to measure live ping.</div>' : ""}
-    <button class="go" type="button" data-a="desk"${A && !connected ? " disabled" : ""}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>Show desktop</button>
-  </div>
-  <section><h2>Desktop</h2>
-    <div class="row col"><div>Picture<small>Auto adapts to the connection; Sharp for text, Fast for movement</small></div>
-      <div class="seg">${[["auto", "Auto"], ["sharp", "Sharp"], ["normal", "Normal"], ["fast", "Fast"]].map(([v, l]) => `<button type="button" data-q="${v}" class="${v === q ? "on" : ""}">${l}</button>`).join("")}</div></div>
-    <div class="row"><div>Turn the PC's screen off<small>While you control it, the PC shows “Under operation of Moonbase”</small></div><label class="sw"><input type="checkbox" data-k="burrow.rdCover"${ls("burrow.rdCover", false) ? " checked" : ""}><i></i></label></div>
-    <div class="row"><div>Fit to this screen<small>The PC's desktop takes this screen's shape</small></div><label class="sw"><input type="checkbox" data-k="burrow.rdFit"${ls("burrow.rdFit", false) ? " checked" : ""}><i></i></label></div>
-  </section>
-  ${A ? `<section><h2>PC</h2>
-    <div class="row"><div>${esc(P.name || "Your PC")}<small>Remote code ${esc(String(S.conn.code || "").slice(0, 4))}-••••-••••-••••</small></div><button class="btn danger" type="button" data-a="forget">${Date.now() - P.armed < 4000 ? "Tap again" : "Disconnect"}</button></div>
-  </section>
-  <section><h2>App</h2>
-    <div class="row"><div>Version ${esc(up.current || A.version())}<small>${up.state === "downloading" ? "Downloading " + (up.progress >= 0 ? up.progress + "%" : "…") : up.state === "installing" ? "Installing…" : up.note ? esc(up.note) : up.latest ? "Version " + esc(up.latest) + " is ready" : "Up to date"}</small></div>
-      ${up.latest && up.state !== "downloading" && up.state !== "installing" ? '<button class="btn solid" type="button" data-a="update">Update</button>' : '<button class="btn" type="button" data-a="check">Check for updates</button>'}</div>
-    ${A.hasAlbatross() ? '<div class="row"><div>Moonbase<small>The main app, on this phone</small></div><button class="btn" type="button" data-a="albatross">Open</button></div>' : ""}
-  </section>` : `<section><h2>On your phone</h2><div class="row"><div>Moonbase Remote for Android<small>The same, as an app of its own: install it from the Moonbase app (Home → Remote)</small></div></div></section>`}`;
 }
 
 // ---------- Gluco ----------
@@ -190,7 +137,7 @@ function albatrossHtml() {
   const d = P.devs;
   if (!d) return head("Loading", "") + '<div class="hero"><div class="sub">Asking your PC…</div></div>';
   if (d.err) return head("No PC", "bad") + `<div class="hero"><div class="sub">${esc(connected ? d.err : "Connect to your PC to see its apps.")}</div></div>`;
-  const groups = [["android", "Android app"], ["windows", "Windows app"], ["remote", "Moonbase Remote"], ["web", "Browsers"]];
+  const groups = [["android", "Android app"], ["windows", "Windows app"], ["web", "Browsers"]];
   const { current, earlier } = windowsConnections(d.list, deviceInfo().id);
   const on = current.filter(x => x.online).length;
   const rows = (app) => current.filter((x) => (x.app || "web") === app).sort((a, b) => b.last - a.last).slice(0, 6)
@@ -207,7 +154,7 @@ function albatrossHtml() {
 function paint() {
   const h = page(); if (!h || h.hidden) return;
   const scroll = h.scrollTop;
-  h.innerHTML = `<div class="wrap">${P.kind === "remote" ? remoteHtml() : P.kind === "gluco" ? glucoHtml() : albatrossHtml()}</div>`;
+  h.innerHTML = `<div class="wrap">${P.kind === "gluco" ? glucoHtml() : albatrossHtml()}</div>`;
   h.scrollTop = scroll;
 }
 
@@ -216,34 +163,18 @@ function onClick(e) {
   if (b.dataset.q) { lsSet("burrow.rdQuality", b.dataset.q); return paint(); }
   const a = b.dataset.a;
   if (a === "close") return close();
-  if (a === "desk") return showDesk();
-  if (a === "check") { A.checkUpdate(); toast("Looking for updates…"); setTimeout(paint, 2500); return; }
-  if (a === "update") { A.installUpdate(); setTimeout(paint, 500); return; }
-  if (a === "albatross") return A.openAlbatross();
   if (a === "gtest") { pcCall("/pc/shortcuts", { action: "gluco-test" }).then(() => toast("Watch the bottom-right corner of the PC: a test dot shows within a few seconds")).catch(() => toast("Update Moonbase on your PC first")); return; }
   if (a === "gqr") { P.qr = !P.qr; return paint(); }
-  if (a === "forget") {
-    if (Date.now() - P.armed > 4000) { P.armed = Date.now(); paint(); setTimeout(paint, 4100); return; }
-    S.conn = { ...S.conn, mode: "local", code: "" }; saveSettings(); location.reload();
-  }
 }
 function onChange(e) { const k = e.target.dataset && e.target.dataset.k; if (k) lsSet(k, e.target.checked); }
 
-// the desktop (remote.js) over this page; Back comes back here and the desktop stops
-function showDesk() { P.desk = true; root().hidden = true; history.pushState({ extDesk: 1 }, ""); setView("remote"); }
-function backFromDesk() { P.desk = false; root().hidden = false; if (window.remoteClose) window.remoteClose(); setView("home"); paint(); checkHostAvailability(); }
-addEventListener("popstate", () => { if (P.desk && page()) backFromDesk(); });
-addEventListener("keydown", (e) => { if (e.key === "Escape" && page() && !page().hidden && closable()) close(); });
-document.addEventListener("visibilitychange", () => { if (!document.hidden && P.kind === "remote" && !P.desk) checkHostAvailability(); });
+addEventListener("keydown", (e) => { if (e.key === "Escape" && page() && !page().hidden) close(); });
 
-function close() { P.timers.forEach(clearInterval); P.timers = []; pendingHostCheck = null; P.kind = ""; const h = page(); if (h) h.remove(); }
+function close() { P.timers.forEach(clearInterval); P.timers = []; P.kind = ""; const h = page(); if (h) h.remove(); }
 window.extPage = function (kind) {
   if (!APPS[kind]) return;
-  close(); P.kind = kind; root().classList.toggle("remote-home", kind === "remote"); P.qr = false; P.online = null; P.name = ""; root().hidden = false; paint();
-  if (kind === "remote") { checkHostAvailability(); P.timers.push(setInterval(checkHostAvailability, 2000)); P.timers.push(setInterval(() => { if (!P.desk && (P.up.state === "downloading" || P.up.state === "installing")) paint(); }, 1000)); }
+  close(); P.kind = kind; P.qr = false; root().hidden = false; paint();
   if (kind === "gluco") { loadGluco(true); P.timers.push(setInterval(() => loadGluco(false), 30000)); }
   if (kind === "albatross") { loadDevs(true); P.timers.push(setInterval(() => loadDevs(false), 30000)); }
 };
-// the Moonbase Remote app: this is its only screen
-if (A) window.extPage("remote");
 })();

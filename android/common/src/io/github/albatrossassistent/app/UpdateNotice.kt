@@ -32,8 +32,8 @@ object UpdateNotice {
     private const val EVERY = 30 * 60_000L
     const val EXTRA = "io.github.albatrossassistent.UPDATE_NOW"
 
-    // which app this is: Albatross (version.json), Albatross Gluco (gluco.json) or Albatross Remote (remote.json)
-    private fun extra(c: Context) = c.packageName.substringAfterLast(".").takeIf { it == "gluco" || it == "remote" }
+    // which app this is: Albatross (version.json) or Albatross Gluco (gluco.json)
+    private fun extra(c: Context) = c.packageName.substringAfterLast(".").takeIf { it == "gluco" }
     private fun gluco(c: Context) = extra(c) != null
     private fun prefs(c: Context) = c.getSharedPreferences("updatenotice", Context.MODE_PRIVATE)
     private fun own(c: Context): Long = try {
@@ -99,7 +99,7 @@ object UpdateNotice {
         if (!important && up.getString("skip", "") == name) return
         if (prefs(c).getLong("code", 0) == code) return                         // already said
         if (nm.getNotificationChannel(CH) == null) nm.createNotificationChannel(NotificationChannel(CH, "Updates", NotificationManager.IMPORTANCE_DEFAULT).apply { description = "When a new version is ready" })
-        val app = when (extra(c)) { "gluco" -> "Albatross Gluco"; "remote" -> "Albatross Remote"; else -> "Albatross" }
+        val app = when (extra(c)) { "gluco" -> "Albatross Gluco"; else -> "Albatross" }
         val open = c.packageManager.getLaunchIntentForPackage(c.packageName)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)?.putExtra(EXTRA, true) ?: return
         val go = PendingIntent.getActivity(c, NOTE, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = NotificationCompat.Builder(c, CH).setSmallIcon(R.drawable.ic_stat)

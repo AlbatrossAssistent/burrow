@@ -230,7 +230,6 @@ function shell() {
     </div>`;
   page().querySelector('[data-rd="back"]').onclick = () => setView("home");
   $("#rdLockBack").onclick = () => setView("home");
-  $("#rdProfile").hidden = !!window.AlbatrossRemote;
   $("#rdProfile").onclick = () => {
     const address = $("#rdAddress").textContent;
     if (!R.locked || !validRdpAddress(address)) return;

@@ -216,11 +216,6 @@ class MainActivity : Activity() {
         @JavascriptInterface fun installUpdate() { if (ours()) runOnUiThread { Updater.install(this@MainActivity) } }
         @JavascriptInterface fun glucoInstall() { if (ours()) runOnUiThread { Updater.install(this@MainActivity, gluco = true) } }
         @JavascriptInterface fun glucoCheck() { if (ours()) GlucoLink.check(this@MainActivity) }
-        // Albatross Remote: the page keeps the connection here for it, and installs and opens it from Home
-        @JavascriptInterface fun connSave(json: String) { if (ours()) LinkProvider.save(this@MainActivity, json) }
-        @JavascriptInterface fun remote(): String = AppInstall.json(this@MainActivity, "remote", "io.github.albatrossassistent.remote").toString().also { AppInstall.check(this@MainActivity, "remote", "io.github.albatrossassistent.remote") }
-        @JavascriptInterface fun remoteInstall() { if (ours()) runOnUiThread { AppInstall.install(this@MainActivity, "remote", "io.github.albatrossassistent.remote") } }
-        @JavascriptInterface fun remoteOpen() { if (ours()) runOnUiThread { packageManager.getLaunchIntentForPackage("io.github.albatrossassistent.remote")?.let { startActivity(it) } } }
         @JavascriptInterface fun skipUpdate() { if (ours()) Updater.skip(this@MainActivity) }
         @JavascriptInterface fun autoUpdate(on: Boolean) { if (ours()) Updater.setAuto(this@MainActivity, on) }
 

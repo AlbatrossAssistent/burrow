@@ -32,7 +32,7 @@ const store = {
 };
 
 let S = deepMerge(structuredClone(DEFAULTS), store.get("settings", {}));
-const hasHostSwitch = !!(window.albatrossDesktop || window.AlbatrossAndroid || window.AlbatrossRemote);
+const hasHostSwitch = !!(window.albatrossDesktop || window.AlbatrossAndroid);
 // Inside the Moonbase sidebar in Chrome (extension/sidepanel.html): the AI browses in that Chrome, and knows the page you're on
 window.EMBED_CHROME = new URLSearchParams(location.search).get("embed") === "chrome" && window.parent !== window;
 window.chromeTab = null;
@@ -98,7 +98,7 @@ function deviceInfo() {
   const os = /iPhone|iPad/.test(ua) ? "iPhone" : /Android/.test(ua) ? "Android" : /Windows/.test(ua) ? "Windows" : /Mac/.test(ua) ? "Mac" : /Linux/.test(ua) ? "Linux" : "Device";
   const br = /Edg\//.test(ua) ? "Edge" : /Firefox/.test(ua) ? "Firefox" : /Chrome/.test(ua) ? "Chrome" : /Safari/.test(ua) ? "Safari" : "Browser";
   const name = (S.deviceName || "").trim() || (os === "iPhone" || os === "Android" ? os + (tablet ? " tablet" : " phone") : os + " · " + br);
-  return { id, name, kind: phone ? "phone" : tablet ? "tablet" : "computer", app: window.AlbatrossRemote ? "remote" : window.AlbatrossAndroid ? "android" : window.albatrossDesktop ? "windows" : "web" };
+  return { id, name, kind: phone ? "phone" : tablet ? "tablet" : "computer", app: window.AlbatrossAndroid ? "android" : window.albatrossDesktop ? "windows" : "web" };
 }
 let current = null;
 let controller = null;
@@ -139,17 +139,7 @@ function setGuestMode(on) {
 }
 
 function deepMerge(a, b) { for (const k in b) { if (b[k] && typeof b[k] === "object" && !Array.isArray(b[k]) && a[k]) deepMerge(a[k], b[k]); else a[k] = b[k]; } return a; }
-function saveSettings() { store.set("settings", S); shareConn(); }
-// Moonbase Remote (Android) borrows the Moonbase app's connection to your PC: Moonbase keeps it for it (LinkProvider.kt), only
-// when it changes; Remote takes it when it starts (and keeps its own copy after that)
-let connShared = "";
-function shareConn() {
-  if (!window.AlbatrossAndroid || !window.AlbatrossAndroid.connSave) return;
-  const c = JSON.stringify({ mode: S.conn.mode, code: S.conn.code, relay: S.conn.relay }); if (c === connShared) return;
-  connShared = c; try { window.AlbatrossAndroid.connSave(c); } catch {}
-}
-if (window.AlbatrossRemote) try { const c = JSON.parse(window.AlbatrossRemote.conn() || "null"); if (c && c.mode === "remote" && c.code && c.code !== S.conn.code) { S.conn = { ...S.conn, ...c }; store.set("settings", S); } } catch {}
-setTimeout(shareConn, 0);
+function saveSettings() { store.set("settings", S); }
 function saveChats() {
   if (!S.persist) return;
   if (chats.some((c) => !c)) chats = chats.filter(Boolean);
@@ -170,7 +160,7 @@ function saveChats() {
 // is connected, swaps what changed: newer there -> take it, newer here -> send it, deleted on one side -> deleted on the other.
 const sync = { sig: S.keepLocal === false ? {} : store.get(chatKey("chatSync"), {}), timer: 0, busy: false, ok: false, again: false, fail: 0 };
 const chatSig = (c) => [c.updated, c.messages.length, c.title, c.pinned ? 1 : 0, (c.system || "").length, (c.context || "").length, c.type || ""].join("|");
-const syncOn = () => !window.AlbatrossRemote && !guestMode && S.persist && S.chatsOnPC !== false;
+const syncOn = () => !guestMode && S.persist && S.chatsOnPC !== false;
 function chatSyncSoon(ms = 1500) { if (!syncOn()) return; clearTimeout(sync.timer); sync.timer = setTimeout(syncChats, ms); }
 function slimChat(c) { return { ...c, messages: c.messages.map(m => ({ ...m, images: undefined, genImage: m.genImage ? "" : undefined })) }; }
 async function pushChat(c) {
@@ -1077,7 +1067,7 @@ function updateLoadedPill() {
   txt.textContent = first.name + (memory ? " · " + memory.split(" · ")[0] : "") + (loadedInfo.length > 1 ? ` +${loadedInfo.length - 1}` : "");
   pill.title = loadedInfo.map(m => [m.name, modelMemoryText(m)].filter(Boolean).join(" · ")).join("\n");
 }
-if (!window.AlbatrossRemote) setInterval(() => { if (connected && !document.hidden && !controller) refreshLoaded(); }, 10000);
+setInterval(() => { if (connected && !document.hidden && !controller) refreshLoaded(); }, 10000);
 // the top bar can be folded away to give the chat more room
 function applyFold() { $(".topbar").classList.toggle("folded", !!S.topFold); $("#topFold").title = S.topFold ? "Show the top bar" : "Fold the top bar"; }
 $("#topFold").onclick = () => { S.topFold = !S.topFold; saveSettings(); applyFold(); };
@@ -6114,7 +6104,7 @@ const appSky = window.createStarfield && $("#sky") ? createStarfield($("#sky"), 
 let skyOn = false;
 function skyFrame(t) {
   const root = document.documentElement, dark = root.dataset.theme === "dark", max = root.classList.contains("effort-max");
-  if (!appSky || window.AlbatrossRemote || document.hidden || document.body.classList.contains("remote-view") || !max) {
+  if (!appSky || document.hidden || document.body.classList.contains("remote-view") || !max) {
     skyOn = false;
     if (appSky && !max) { const c = $("#sky"); c.getContext("2d").clearRect(0, 0, c.width, c.height); }
     return;
@@ -6267,7 +6257,6 @@ loadImgFields();
 // Home
 // ======================================================================
 function setView(v, opt) {
-  if (window.AlbatrossRemote && v !== "remote" && v !== "home") v = "home";     // Moonbase Remote: its own screen (remoteapp.js) over Home, or the desktop
   if (v === "agent") v = "chat";     // the Agent mode is gone: the chat itself works on the PC now
   if (window.EMBED_CHROME && v !== "chat") v = "chat";     // the Chrome sidebar is only the chat
   if (guestMode && ["pc", "jarvis", "agent", "browser", "notes", "mail", "hub", "monitor", "remote", "shortcuts"].includes(v)) {
@@ -6338,7 +6327,6 @@ function startHomeJarvis(canvas) {
 // Home: a launcher. One box (type to ask the AI, or type a tool's name and press Enter), the tools as a plain list, your recent
 // chats next to them, and the PC's status as one line. No sidebars, no top bar.
 function renderHome() {
-  if (window.AlbatrossRemote) return; // The companion renders its own home screen in extapps.js.
   const home = $("#home");
   const svg = (d) => `<svg class="i" viewBox="0 0 24 24">${d}</svg>`;
   const I = {
@@ -6527,12 +6515,11 @@ function renderHome() {
   if (!guestMode) paintHomeExt(); else $("#homeExt")?.remove();
   setTimeout(() => { if (isHome() && !matchMedia("(pointer: coarse)").matches) ta.focus({ preventScroll: true }); }, 60);
 }
-// ---------- Home → the extension apps, under the write bar: tabs for Moonbase (the Android and Windows apps), Moonbase Gluco and
-// Moonbase Remote, with whether each reached this PC lately (the PC knows from each request which app sent it: deviceInfo().app;
-// Gluco from its last reading). In the Android app the Remote tab also installs or opens Moonbase Remote.
-const EXT_FACE = {"circle":"M14,2a12,12 0,1 0,0 24a12,12 0,1 0,0 -24ZM9.91,10.47H10.85A1.88,1.88 0,0 1,12.73 12.35V15.12A1.88,1.88 0,0 1,10.85 17H9.91A1.88,1.88 0,0 1,8.02 15.12V12.35A1.88,1.88 0,0 1,9.91 10.47ZM17.15,10.47H18.09A1.88,1.88 0,0 1,19.98 12.35V15.12A1.88,1.88 0,0 1,18.09 17H17.15A1.88,1.88 0,0 1,15.27 15.12V12.35A1.88,1.88 0,0 1,17.15 10.47ZM17.5,6.8a1.7,1.7 0,1 0,3.4 0a1.7,1.7 0,1 0,-3.4 0ZM6.05,19.6a1.25,1.25 0,1 0,2.5 0a1.25,1.25 0,1 0,-2.5 0ZM18.95,19.3a0.85,0.85 0,1 0,1.7 0a0.85,0.85 0,1 0,-1.7 0Z","wavy":"M14.0,1.8L15.0,2.3 15.9,3.2 16.7,3.8 17.7,3.7 19.0,3.4 20.1,3.5 20.7,4.4 21.0,5.6 21.5,6.5 22.4,7.0 23.6,7.3 24.5,7.9 24.6,9.0 24.3,10.3 24.2,11.3 24.8,12.1 25.7,13.0 26.1,14.0 25.7,15.0 24.8,15.9 24.2,16.7 24.3,17.7 24.6,19.0 24.5,20.1 23.6,20.7 22.4,21.0 21.5,21.5 21.0,22.4 20.7,23.6 20.1,24.5 19.0,24.6 17.7,24.3 16.7,24.2 15.9,24.8 15.0,25.7 14.0,26.1 13.0,25.7 12.1,24.8 11.3,24.2 10.3,24.3 9.0,24.6 7.9,24.5 7.3,23.6 7.0,22.4 6.5,21.5 5.6,21.0 4.4,20.7 3.5,20.1 3.4,19.0 3.7,17.7 3.8,16.7 3.2,15.9 2.3,15.0 1.8,14.0 2.3,13.0 3.2,12.1 3.8,11.3 3.7,10.3 3.4,9.0 3.5,7.9 4.4,7.3 5.6,7.0 6.5,6.5 7.0,5.6 7.3,4.4 7.9,3.5 9.0,3.4 10.3,3.7 11.3,3.8 12.1,3.2 13.0,2.3ZM9.91,10.47H10.85A1.88,1.88 0,0 1,12.73 12.35V15.12A1.88,1.88 0,0 1,10.85 17H9.91A1.88,1.88 0,0 1,8.02 15.12V12.35A1.88,1.88 0,0 1,9.91 10.47ZM17.15,10.47H18.09A1.88,1.88 0,0 1,19.98 12.35V15.12A1.88,1.88 0,0 1,18.09 17H17.15A1.88,1.88 0,0 1,15.27 15.12V12.35A1.88,1.88 0,0 1,17.15 10.47Z","square":"M9,3H19A6,6 0,0 1,25 9V19A6,6 0,0 1,19 25H9A6,6 0,0 1,3 19V9A6,6 0,0 1,9 3ZM9.91,10.47H10.85A1.88,1.88 0,0 1,12.73 12.35V15.12A1.88,1.88 0,0 1,10.85 17H9.91A1.88,1.88 0,0 1,8.02 15.12V12.35A1.88,1.88 0,0 1,9.91 10.47ZM17.15,10.47H18.09A1.88,1.88 0,0 1,19.98 12.35V15.12A1.88,1.88 0,0 1,18.09 17H17.15A1.88,1.88 0,0 1,15.27 15.12V12.35A1.88,1.88 0,0 1,17.15 10.47Z"};
+// ---------- Home → the extension apps, under the write bar: tabs for Moonbase (the Android and Windows apps) and Moonbase Gluco,
+// with whether each reached this PC lately (the PC knows from each request which app sent it: deviceInfo().app; Gluco from its last reading).
+const EXT_FACE = {"circle":"M14,2a12,12 0,1 0,0 24a12,12 0,1 0,0 -24ZM9.91,10.47H10.85A1.88,1.88 0,0 1,12.73 12.35V15.12A1.88,1.88 0,0 1,10.85 17H9.91A1.88,1.88 0,0 1,8.02 15.12V12.35A1.88,1.88 0,0 1,9.91 10.47ZM17.15,10.47H18.09A1.88,1.88 0,0 1,19.98 12.35V15.12A1.88,1.88 0,0 1,18.09 17H17.15A1.88,1.88 0,0 1,15.27 15.12V12.35A1.88,1.88 0,0 1,17.15 10.47ZM17.5,6.8a1.7,1.7 0,1 0,3.4 0a1.7,1.7 0,1 0,-3.4 0ZM6.05,19.6a1.25,1.25 0,1 0,2.5 0a1.25,1.25 0,1 0,-2.5 0ZM18.95,19.3a0.85,0.85 0,1 0,1.7 0a0.85,0.85 0,1 0,-1.7 0Z","wavy":"M14.0,1.8L15.0,2.3 15.9,3.2 16.7,3.8 17.7,3.7 19.0,3.4 20.1,3.5 20.7,4.4 21.0,5.6 21.5,6.5 22.4,7.0 23.6,7.3 24.5,7.9 24.6,9.0 24.3,10.3 24.2,11.3 24.8,12.1 25.7,13.0 26.1,14.0 25.7,15.0 24.8,15.9 24.2,16.7 24.3,17.7 24.6,19.0 24.5,20.1 23.6,20.7 22.4,21.0 21.5,21.5 21.0,22.4 20.7,23.6 20.1,24.5 19.0,24.6 17.7,24.3 16.7,24.2 15.9,24.8 15.0,25.7 14.0,26.1 13.0,25.7 12.1,24.8 11.3,24.2 10.3,24.3 9.0,24.6 7.9,24.5 7.3,23.6 7.0,22.4 6.5,21.5 5.6,21.0 4.4,20.7 3.5,20.1 3.4,19.0 3.7,17.7 3.8,16.7 3.2,15.9 2.3,15.0 1.8,14.0 2.3,13.0 3.2,12.1 3.8,11.3 3.7,10.3 3.4,9.0 3.5,7.9 4.4,7.3 5.6,7.0 6.5,6.5 7.0,5.6 7.3,4.4 7.9,3.5 9.0,3.4 10.3,3.7 11.3,3.8 12.1,3.2 13.0,2.3ZM9.91,10.47H10.85A1.88,1.88 0,0 1,12.73 12.35V15.12A1.88,1.88 0,0 1,10.85 17H9.91A1.88,1.88 0,0 1,8.02 15.12V12.35A1.88,1.88 0,0 1,9.91 10.47ZM17.15,10.47H18.09A1.88,1.88 0,0 1,19.98 12.35V15.12A1.88,1.88 0,0 1,18.09 17H17.15A1.88,1.88 0,0 1,15.27 15.12V12.35A1.88,1.88 0,0 1,17.15 10.47Z"};
 const EXT_CSS = ".hm-ext{width:100%;max-width:720px;margin:2px auto 18px;box-sizing:border-box}.hm-ext-tabs{display:flex;gap:6px;margin-bottom:8px}.hm-ext-tab{flex:1;display:flex;align-items:center;justify-content:center;gap:8px;font:inherit;font-size:13.5px;font-weight:600;padding:7px 10px;border-radius:999px;border:1px solid var(--line);background:none;color:inherit;cursor:pointer}.hm-ext-tab.on{background:color-mix(in srgb,var(--fg) 9%,transparent);border-color:transparent}.hm-ext-tab .hm-ext-i{width:20px;height:20px}.hm-ext-tab .hm-ext-i svg{width:13px;height:13px}.hm-ext-r{display:flex;align-items:center;gap:10px;padding:7px 2px}.hm-ext-r+.hm-ext-r{border-top:1px solid var(--line)}.hm-ext-i{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;flex:none}.hm-ext-i svg{width:20px;height:20px}.hm-ext-t{flex:1;min-width:0;display:flex;flex-direction:column}.hm-ext-t b{font-size:14px;font-weight:600}.hm-ext-t small{font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hm-ext-d{width:8px;height:8px;border-radius:50%;background:var(--muted);opacity:.45;flex:none}.hm-ext-d.on{background:#30D158;opacity:1}";
-const EXT_APPS = [["albatross", "Moonbase", "#0A84FF", "circle"], ["gluco", "Gluco", "#E5484D", "wavy"], ["remote", "Remote", "#5E5CE6", "square"]];
+const EXT_APPS = [["albatross", "Moonbase", "#0A84FF", "circle"], ["gluco", "Gluco", "#E5484D", "wavy"]];
 // a tab opens that app's own page, in its look (public/extapps.js, loaded the first time)
 function openExtPage(k) {
   if (window.extPage) return window.extPage(k);
@@ -6549,28 +6536,21 @@ async function paintHomeExt() {
   const gb = window.glucoBox && (!j || !fresh(j.gluco)) ? await glucoBox.read().catch(() => null) : null;
   const gbText = gb && ((gb.unit === "mmol" ? (gb.v / 18).toFixed(1) + " mmol/L" : gb.v + " mg/dL") + (gb.arrow ? " " + gb.arrow : "") + " · " + ago(gb.at) + (j ? "" : " · from the phone"));
   const of = (app) => devs.filter((d) => d.app === app).sort((a, b) => b.last - a.last);
-  const A = window.AlbatrossAndroid; let rem = null; if (A && A.remote) try { rem = JSON.parse(A.remote()); } catch {}
   const icon = (c, f) => `<span class="hm-ext-i" style="background:${c}"><svg viewBox="0 0 28 28" aria-hidden="true"><path fill="#fff" fill-rule="evenodd" d="${EXT_FACE[f]}"/></svg></span>`;
   const row = (c, f, name, sub, on, btn = "") => `<div class="hm-ext-r">${icon(c, f)}<span class="hm-ext-t"><b>${esc(name)}</b><small>${esc(sub)}</small></span>${btn}<span class="hm-ext-d${on ? " on" : ""}" title="${on ? "Connected" : "Not connected now"}"></span></div>`;
   const dev = (d) => fresh(d.last) ? "Connected now" : "Last connected " + ago(d.last);
   const off = "Connect to your PC to see it";
-  const busy = rem && (rem.state === "downloading" || rem.state === "installing");
-  const remBtn = !rem ? "" : busy ? `<small>${rem.state === "downloading" && rem.progress >= 0 ? rem.progress + "%" : "Installing…"}</small>`
-    : `<button class="hm-link" type="button" data-ext="${rem.installed && !rem.latest ? "open" : "install"}">${rem.installed ? (rem.latest ? "Update" : "Open") : "Install"}</button>`;
-  const alb = [...of("android"), ...of("windows")], rems = of("remote");
+  const alb = [...of("android"), ...of("windows")];
   const tabs = {
     albatross: { on: alb.some((d) => fresh(d.last)), html: !j ? row("#0A84FF", "circle", "Moonbase apps", off, false) : alb.length
       ? alb.slice(0, 4).map((d) => row("#0A84FF", "circle", (d.app === "windows" ? "Windows app · " : "Android app · ") + d.name, dev(d), fresh(d.last))).join("")
       : row("#0A84FF", "circle", "Moonbase for Android", "Not connected yet: open the Moonbase app on your phone", false) },
     gluco: { on: fresh(j && j.gluco) || !!(gb && fresh(gb.at)), html: gb && (!j || !j.gluco || gb.at > j.gluco) ? row("#E5484D", "wavy", "Moonbase Gluco", gbText, fresh(gb.at)) : row("#E5484D", "wavy", "Moonbase Gluco", !j ? off : j.gluco ? (fresh(j.gluco) ? "Connected · last reading " + ago(j.gluco) : "Last reading " + ago(j.gluco)) : "Not connected: Shortcuts → Moonbase Gluco shows the code to scan", fresh(j && j.gluco)) },
-    remote: { on: rems.some((d) => fresh(d.last)), html: (rems.length && j ? rems.slice(0, 3).map((d, i) => row("#5E5CE6", "square", "Moonbase Remote · " + d.name, dev(d), fresh(d.last), i ? "" : remBtn)).join("")
-      : row("#5E5CE6", "square", "Moonbase Remote", !j ? off : A ? (rem && rem.installed ? "Installed: open it to connect" : "Not installed yet") : "Install it from the Moonbase app on Android (Home → Remote)", false, remBtn)) },
   };
   // only the apps in use show: each one's last sign of life (a device connecting, a reading) is kept on this device, so the tabs stay
   // while the PC isn't connected; an app not seen for 30 days goes away again. None in use: no section at all.
   const seen = store.get("extSeen", {}) || {}, mark = (k, t) => { if (t && t > (seen[k] || 0)) seen[k] = t; };
-  if (j) { mark("albatross", Math.max(0, ...alb.map((d) => d.last || 0))); mark("gluco", j.gluco || 0); mark("remote", Math.max(0, ...rems.map((d) => d.last || 0))); }
-  if (rem && rem.installed) mark("remote", now);
+  if (j) { mark("albatross", Math.max(0, ...alb.map((d) => d.last || 0))); mark("gluco", j.gluco || 0); }
   if (gb) mark("gluco", gb.at);
   store.set("extSeen", seen);
   const shown = EXT_APPS.filter(([k]) => seen[k] && now - seen[k] < 30 * 864e5);
@@ -6579,8 +6559,6 @@ async function paintHomeExt() {
   const want = store.get("extTab", "albatross"), cur = shown.some(([k]) => k === want) ? want : shown[0][0];
   box.innerHTML = `<div class="hm-ext-tabs" role="tablist">${shown.map(([k, n, c, f]) => `<button class="hm-ext-tab${k === cur ? " on" : ""}" type="button" role="tab" aria-selected="${k === cur}" data-tab="${k}">${icon(c, f)}${esc(n)}<span class="hm-ext-d${tabs[k].on ? " on" : ""}"></span></button>`).join("")}</div><div role="tabpanel">${tabs[cur].html}</div>`;
   box.querySelectorAll("[data-tab]").forEach((b) => { b.onclick = () => { store.set("extTab", b.dataset.tab); paintHomeExt(); openExtPage(b.dataset.tab); }; });
-  box.querySelectorAll("[data-ext]").forEach((b) => { b.onclick = () => { if (b.dataset.ext === "open") A.remoteOpen(); else { A.remoteInstall(); toast("Installing Moonbase Remote: Android asks you to confirm"); } setTimeout(paintHomeExt, 800); }; });
-  if (busy) setTimeout(() => { if (isHome()) paintHomeExt(); }, 1000);
 }
 function renderHomeStatus() {
   const el = $("#homeStatus"); if (!el) return;
@@ -8190,8 +8168,9 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyAppea
 
 // ---------- updates: what's new after an update, and a newer version published while the app is open ----------
 // APP_VERSION goes up with every published change, and WHATS_NEW says what changed (newest first, a few lines each).
-const APP_VERSION = "2026-12-11.8";
+const APP_VERSION = "2026-12-12.1";
 const WHATS_NEW = [
+  ["2026-12-12.1", ["Moonbase Remote, the separate Android app, is gone: the remote desktop stays in Moonbase's sidebar (Remote), on your phone too"]],
   ["2026-12-11.8", ["New icons everywhere in the app, from Lucide, an open-source icon set: the sidebar, Home, Settings, the chat box and the menus. On the welcome page the moon now turns the way you drag it, the base is redesigned (a hub with lit corridors out to six domes, a ring road and a landing pad with a blinking beacon), and the computer and phone are a scroll animation: the chat writes itself as you scroll, then the phone slides in and its picture comes into focus."]],
   ["2026-12-11.7", ["The Jarvis logo is back: the round face with its two eyes, without the craters. On the welcome page you can now turn the moon yourself (drag it, or swipe sideways on a phone), it leans towards your pointer, a little label follows the base as it turns, and the craters cast real shadows near the day/night line. The page's icons now come from Lucide, an open-source icon set."]],
   ["2026-12-11.6", ["A calmer, more polished intro. The welcome page and the opening screen now show one realistic moon: you look across its horizon at night, with the lights of the base glowing on it. On the welcome page it rises and turns as you scroll, and the app is shown in a window and a phone."]],
@@ -8578,7 +8557,7 @@ if (window.LiquidGlass) {
   ]);
 }
 // Liquid Glass layout: the conversation scrolls on under the floating top bar and message box, as in Apple's apps.
-// glass.css reads their heights (0 while hidden, e.g. on Home or in Moonbase Remote) from --tb-h and --cmp-h.
+// glass.css reads their heights (0 while hidden, e.g. on Home) from --tb-h and --cmp-h.
 { const main = $("main"), bar = $("main > .topbar"), cmp = $("main > .composer");
   if (main && bar && cmp && window.ResizeObserver) {
     const size = () => { main.style.setProperty("--tb-h", bar.offsetHeight + "px"); main.style.setProperty("--cmp-h", cmp.offsetHeight + "px"); };
@@ -8605,46 +8584,13 @@ if (!(store.get("termsAccepted", "") >= TERMS_VERSION)) {   // ISO dates: accept
 // the Chrome sidebar starts in a sidebar chat (never in one of the normal app's chats)
 if (window.EMBED_CHROME && (!current || current.src !== "chrome")) newChat("chat");
 { const go = new URLSearchParams(location.search).get("go");
-  if (go === "remote" && !window.AlbatrossRemote) setView("remote");
+  if (go === "remote") setView("remote");
   else if (go === "chat") { newChat("chat", "", false); setView("chat"); } else if (go === "pc") setView("pc", { tab: "status" }); else if (go === "jarvis") setView("jarvis"); }
 if (S.files.name) peerConnect();
-// ---------- Moonbase Remote (an app of its own): nothing but the remote desktop; not connected yet, a page to connect it ----------
-// (the code from the PC's QR code, scanned, or typed; with Moonbase on the phone and connected, its connection is used by itself)
-if (window.AlbatrossRemote) {
-  const st = document.createElement("style");
-  st.textContent = "#sidebar,.topbar,#menuBtn{display:none!important}.rc-page{position:fixed;inset:0;z-index:60;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:24px}.rc-box{width:100%;max-width:380px;display:flex;flex-direction:column;gap:14px;text-align:center}.rc-logo{width:72px;height:72px;border-radius:50%;background:#5E5CE6;display:grid;place-items:center;margin:0 auto 4px}.rc-logo svg{width:44px;height:44px}.rc-box h1{font-size:22px;margin:0}.rc-box p{margin:0;color:var(--muted);font-size:14px;line-height:1.45}.rc-box input{font:inherit;font-size:18px;letter-spacing:.08em;text-align:center;padding:12px;border-radius:14px;border:1px solid var(--line);background:transparent;color:inherit}";
-  document.head.appendChild(st);
-  if (!(S.conn.mode === "remote" && CODE_RE.test(S.conn.code))) remoteConnectPage();
-  else { const s = document.createElement("script"); s.src = "extapps.js?v=" + APP_VERSION; document.head.appendChild(s); }     // its own screen
-}
-function remoteConnectPage() {
-  const d = document.createElement("div"); d.className = "rc-page";
-  d.innerHTML = `<div class="rc-box"><span class="rc-logo"><svg viewBox="0 0 28 28" aria-hidden="true"><path fill="#fff" fill-rule="evenodd" d="${EXT_FACE.square}"/></svg></span>
-    <h1>Connect to your PC</h1>
-    <p>On your PC, open Moonbase → Settings → Connection → Admin code → QR code, and scan it here. Or type the remote code.</p>
-    <button class="btn primary" type="button" data-scan>Scan the PC's code</button>
-    <input placeholder="XXXX-XXXX-XXXX-XXXX" maxlength="19" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Remote code">
-    <button class="btn" type="button" data-go>Connect</button>
-    ${window.AlbatrossRemote.hasAlbatross() ? "<p>Or connect the Moonbase app on this phone to your PC: Moonbase Remote then uses the same connection.</p>" : ""}</div>`;
-  document.body.appendChild(d);
-  const inp = d.querySelector("input");
-  inp.oninput = () => { inp.value = formatCode(inp.value); };
-  const use = (code) => {
-    code = formatCode(String(code || ""));
-    if (!CODE_RE.test(code)) return toast("That isn't a remote code (it looks like K7QM-4XPT-9F2C-HW3D)");
-    S.conn = { ...S.conn, mode: "remote", code, relay: S.conn.relay || DEFAULT_SERVER }; saveSettings(); location.reload();
-  };
-  window.remoteScanned = (raw) => { const m = /[#?&]code=([A-Za-z0-9-]+)/.exec(raw || ""); if (raw) use(m ? m[1] : raw); };
-  d.querySelector("[data-scan]").onclick = () => window.AlbatrossRemote.scan();
-  d.querySelector("[data-go]").onclick = () => use(inp.value);
-  inp.onkeydown = (e) => { if (e.key === "Enter") use(inp.value); };
-}
-if (!window.AlbatrossRemote) {
-  if (hasHostSwitch && S.hostSelf && !urlCode) hostSelfLocal();
-  checkHost();
-  connect();
-  checkSearch();
-}
+if (hasHostSwitch && S.hostSelf && !urlCode) hostSelfLocal();
+checkHost();
+connect();
+checkSearch();
 
 // ---------- Help with my screen (the button) and the slowdown warning (Settings → Help) ----------
 // Both belong to the Windows app: it can see the desktop and draw in front of other programs.

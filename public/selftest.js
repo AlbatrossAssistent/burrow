@@ -286,7 +286,7 @@ window.albatrossSelfTest = async function (w) {
   });
   await tryIt("Host on this device is available in the app and hidden on the website, even with an old hosting preference", () => {
     const sw = d.getElementById("hostSelf");
-    const native = !!(w.albatrossDesktop || w.AlbatrossAndroid || w.AlbatrossRemote);
+    const native = !!(w.albatrossDesktop || w.AlbatrossAndroid);
     const settings = ev("S"), saved = settings.hostSelf, mode = settings.conn.mode;
     if (!sw || sw.closest("label").hidden !== !native || sw.disabled !== !native || sw.checked !== (native && !!saved)) return false;
     try {

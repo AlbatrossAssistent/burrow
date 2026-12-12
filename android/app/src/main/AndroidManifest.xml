@@ -26,7 +26,7 @@
     <!-- the link to Albatross Gluco (GlucoLink.kt): only apps signed with the same key; declared in both apps -->
     <permission android:name="io.github.albatrossassistent.permission.GLUCO" android:protectionLevel="signature" />
     <uses-permission android:name="io.github.albatrossassistent.permission.GLUCO" />
-    <queries><package android:name="io.github.albatrossassistent.gluco" /><package android:name="io.github.albatrossassistent.remote" /></queries>
+    <queries><package android:name="io.github.albatrossassistent.gluco" /></queries>
 
     <application
         android:label="Moonbase"
@@ -60,9 +60,6 @@
         <receiver android:name=".GlucoseReceiver" android:exported="false" />
         <service android:name="io.github.albatrossassistent.app.UpdateCheckJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" />
         <receiver android:name=".UpdateCheckReceiver" android:exported="false" />
-        <receiver android:name=".AppInstallReceiver" android:exported="false" />
-        <!-- the connection to your PC, for Albatross Remote (same signing key only) -->
-        <provider android:name=".LinkProvider" android:authorities="io.github.albatrossassistent.app.link" android:exported="true" android:permission="io.github.albatrossassistent.permission.GLUCO" />
         <activity
             android:name=".AlarmActivity"
             android:exported="false"
