@@ -456,9 +456,12 @@ function paint() {
   </section>
 
   <section data-settings="Connections"><h2>App</h2>
-    ${up.state === "downloading" ? row("Updating…", up.progress >= 0 ? up.progress + "%" : "") : up.state === "installing" ? row("Installing…", esc(up.note)) :
-      up.latest ? row("Version " + esc(up.latest) + " is ready", "You have " + esc(up.current), '<button class="btn solid" id="update">Update</button>') :
-      row("Up to date", up.note ? `<span class="err">${esc(up.note)}</span>` : "Version " + esc(up.current), '<button class="btn" id="check">Check</button>')}
+    ${up.state === "downloading" ? row("Updating…", up.progress >= 0 ? up.progress + "%" : "")
+      : up.state === "installing" ? row("Waiting for you", esc(up.note) + " Closed it by accident?", '<button class="btn solid" id="update">Try again</button>')
+      : up.state === "ready" || up.cached ? row("Version " + esc(up.latest || "") + " is downloaded", up.note ? esc(up.note) : "You have " + esc(up.current), '<button class="btn solid" id="update">Install</button>')
+      : up.state === "error" ? row("The update failed", `<span class="err">${esc(up.note)}</span>`, '<button class="btn solid" id="update">Try again</button>')
+      : up.latest ? row("Version " + esc(up.latest) + " is ready", "You have " + esc(up.current), '<button class="btn solid" id="update">Update</button>')
+      : row("Up to date", up.note ? `<span class="err">${esc(up.note)}</span>` : "Version " + esc(up.current), '<button class="btn" id="check">Check</button>')}
     ${S.albatross ? row("Albatross", "Shows these values and settings too (not needed)", '<button class="btn" id="alb">Open</button>') : ""}
   </section>`;
   if (draft) $("#ownDraft")?.replaceWith(draft);
